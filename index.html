@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Heater Control</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #181b22; --card2: #20242d; --line: #2a2f3a;
+    --text: #eef0f4; --muted: #9aa3b2; --hot: #ff7a2f; --hot2: #ffb36b;
+    --ok: #3ccf8e; --warn: #f5c04a; --bad: #ff5d5d; --cool: #5aa9ff;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px 32px; }
+  main { max-width: 460px; margin: 0 auto; display: grid; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
+  .pill { font-size: 13px; padding: 5px 10px; border-radius: 999px; background: var(--card2); color: var(--muted); }
+  .pill.ok { color: var(--ok); } .pill.bad { color: var(--bad); } .pill.warn { color: var(--warn); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px; }
+  .hero { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+  .big { font-size: 46px; font-weight: 650; letter-spacing: -1px; }
+  .sub { color: var(--muted); font-size: 14px; }
+  .power { width: 92px; height: 92px; border-radius: 50%; border: 2px solid var(--line);
+    background: var(--card2); color: var(--muted); font-size: 15px; font-weight: 600; cursor: pointer; }
+  .power.on { background: radial-gradient(circle at 30% 30%, var(--hot2), var(--hot)); color: #1a0e05; border-color: transparent;
+    box-shadow: 0 0 28px rgba(255,122,47,.45); }
+  .power:disabled { opacity: .4; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat { background: var(--card2); border-radius: 12px; padding: 10px; }
+  .stat b { display: block; font-size: 19px; margin-top: 2px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--card2); border-radius: 12px; padding: 4px; }
+  .seg button { border: 0; background: transparent; color: var(--muted); padding: 10px; border-radius: 9px; font-size: 15px; cursor: pointer; }
+  .seg button.active { background: var(--line); color: var(--text); }
+  .stepper { display: grid; grid-template-columns: 64px 1fr 64px; align-items: center; margin-top: 14px; }
+  .stepper button { height: 56px; border-radius: 14px; border: 1px solid var(--line); background: var(--card2); color: var(--text); font-size: 28px; cursor: pointer; }
+  .stepper .val { text-align: center; font-size: 34px; font-weight: 650; }
+  .stepper .val small { display: block; font-size: 13px; color: var(--muted); font-weight: 400; }
+  .bar { height: 6px; border-radius: 3px; background: var(--card2); margin-top: 12px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--cool), var(--hot)); width: 0; transition: width .2s; }
+  .btn { width: 100%; padding: 14px; border-radius: 14px; border: 0; font-size: 16px; font-weight: 600; cursor: pointer;
+    background: var(--hot); color: #1a0e05; }
+  .btn.ghost { background: var(--card2); color: var(--text); border: 1px solid var(--line); }
+  .error { border-color: var(--bad); }
+  .error .big { font-size: 22px; color: var(--bad); }
+  details summary { cursor: pointer; color: var(--muted); }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; color: var(--muted); }
+  input, select { background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 16px; width: 120px; }
+  pre { background: #0a0c10; border-radius: 10px; padding: 10px; font-size: 11px; max-height: 220px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+  .note { font-size: 13px; color: var(--muted); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Heater Control</h1>
+    <span id="conn" class="pill">Not connected</span>
+  </header>
+
+  <section id="unsupported" class="card hidden">
+    <div class="big" style="font-size:20px">This browser can't use Bluetooth</div>
+    <p class="sub">On Android, open this page in Chrome. On iPhone, Safari can't do it: open this page in the free Bluefy browser from the App Store.</p>
+  </section>
+
+  <section id="connectCard" class="card">
+    <button id="connectBtn" class="btn">Connect to heater</button>
+    <p class="note">Stand near the heater with it plugged in, then pick it from the list. Close the maker's app first, since the heater talks to one phone at a time.</p>
+  </section>
+
+  <section id="errorCard" class="card error hidden">
+    <span class="sub">Heater reports</span>
+    <div class="big" id="errorText"></div>
+    <p class="note">Check the heater and its manual. The heater's own safety shutdown handles faults; this page won't override it.</p>
+  </section>
+
+  <section class="card hero">
+    <div>
+      <div class="sub">Room</div>
+      <div class="big" id="room">--</div>
+      <div class="sub" id="stateText">Not connected</div>
+    </div>
+    <button id="powerBtn" class="power" disabled>OFF</button>
+  </section>
+
+  <section class="card">
+    <div class="seg">
+      <button id="modeLevel" class="active">Heat level</button>
+      <button id="modeTemp">Temperature</button>
+    </div>
+    <div class="stepper">
+      <button id="minus" aria-label="Lower">−</button>
+      <div class="val"><span id="target">--</span><small id="targetLabel">Level</small></div>
+      <button id="plus" aria-label="Higher">+</button>
+    </div>
+    <div class="bar"><i id="targetBar"></i></div>
+  </section>
+
+  <section class="card grid">
+    <div class="stat"><span>Chamber</span><b id="chamber">--</b></div>
+    <div class="stat"><span>Battery</span><b id="voltage">--</b></div>
+    <div class="stat"><span>Running at</span><b id="running">--</b></div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Settings and details</summary>
+      <label>Heater PIN <input id="pin" inputmode="numeric" maxlength="4" value="1234"></label>
+      <label>Show temperatures in <select id="unit"><option value="F">°F</option><option value="C">°C</option></select></label>
+      <label>Ask before turning on <select id="confirmOn"><option value="1">Yes</option><option value="0">No</option></select></label>
+      <p class="note" id="formatNote">Command format: not detected yet.</p>
+      <button id="disconnectBtn" class="btn ghost hidden">Disconnect</button>
+      <p class="note">Bluetooth log</p>
+      <pre id="log"></pre>
+    </details>
+  </section>
+
+  <p class="note">This page only turns the heater on or off and sets its level or temperature. Fuel pump, altitude and calibration settings are left alone, and the heater's own safety shutdowns stay in charge. Keep the exhaust outside and a CO alarm nearby.</p>
+</main>
+
+<script type="module">
+import { SERVICE_UUID, CHAR_UUID, OTHER_SERVICES, MODE, LIMITS, STEP_NAMES, ERROR_NAMES,
+  commands, parseStatus, toHex, clamp } from "./protocol.js";
+
+const $ = (id) => document.getElementById(id);
+const store = { get: (k, d) => localStorage.getItem("heater." + k) ?? d, set: (k, v) => localStorage.setItem("heater." + k, v) };
+$("pin").value = store.get("pin", "1234");
+$("unit").value = store.get("unit", "F");
+$("confirmOn").value = store.get("confirmOn", "1");
+$("pin").onchange = () => store.set("pin", $("pin").value.replace(/\D/g, "").slice(0, 4));
+$("unit").onchange = () => { store.set("unit", $("unit").value); render(); };
+$("confirmOn").onchange = () => store.set("confirmOn", $("confirmOn").value);
+
+let device = null, chr = null, poll = null, state = null, lastSeen = 0;
+let uiMode = Number(store.get("mode", MODE.LEVEL));
+let pendingTarget = null, sendTimer = null, queue = Promise.resolve();
+
+function log(msg) {
+  const el = $("log");
+  el.textContent = (new Date().toLocaleTimeString() + "  " + msg + "\n" + el.textContent).slice(0, 6000);
+}
+function pin() { return Number(($("pin").value || "1234").replace(/\D/g, "")); }
+const showTemp = (c) => c === undefined || c === null ? "--" :
+  ($("unit").value === "F" ? Math.round(c * 9 / 5 + 32) + "°F" : Math.round(c) + "°C");
+
+function setConn(text, cls) { $("conn").textContent = text; $("conn").className = "pill " + (cls || ""); }
+
+if (!navigator.bluetooth) { $("unsupported").classList.remove("hidden"); $("connectBtn").disabled = true; }
+
+function send(bytes, label) {
+  queue = queue.then(async () => {
+    if (!chr) throw new Error("Not connected");
+    log("→ " + label + "  " + toHex(bytes));
+    if (chr.properties.write) await chr.writeValueWithResponse(bytes);
+    else await chr.writeValueWithoutResponse(bytes);
+    await new Promise((r) => setTimeout(r, 250));
+  }).catch((e) => log("! " + e.message));
+  return queue;
+}
+
+function onNotify(ev) {
+  const bytes = new Uint8Array(ev.target.value.buffer);
+  const res = parseStatus(bytes);
+  if (!res) { log("← (not recognised) " + toHex(bytes)); return; }
+  if (!state || state.format !== res.format) log("Detected format: " + res.format);
+  state = { ...res.state, format: res.format };
+  lastSeen = Date.now();
+  $("formatNote").textContent = "Command format: " + res.format + ".";
+  render();
+}
+
+async function connect() {
+  try {
+    setConn("Searching…", "warn");
+    device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [SERVICE_UUID, ...Object.keys(OTHER_SERVICES)],
+    });
+    device.addEventListener("gattserverdisconnected", onDisconnected);
+    setConn("Connecting…", "warn");
+    const server = await device.gatt.connect();
+    let service;
+    try { service = await server.getPrimaryService(SERVICE_UUID); }
+    catch {
+      for (const [uuid, name] of Object.entries(OTHER_SERVICES)) {
+        try { await server.getPrimaryService(uuid); throw new Error("This heater uses the " + name + " format, which this page doesn't support yet."); }
+        catch (e) { if (e.message.startsWith("This heater")) throw e; }
+      }
+      throw new Error("That device isn't a heater this page knows. Try picking another name from the list.");
+    }
+    chr = await service.getCharacteristic(CHAR_UUID);
+    await chr.startNotifications();
+    chr.addEventListener("characteristicvaluechanged", onNotify);
+    setConn("Connected", "ok");
+    log("Connected to " + (device.name || "heater"));
+    $("connectCard").classList.add("hidden");
+    $("disconnectBtn").classList.remove("hidden");
+    $("powerBtn").disabled = false;
+    await send(commands.status(pin()), "status");
+    poll = setInterval(() => {
+      send(commands.status(pin()), "status");
+      if (lastSeen && Date.now() - lastSeen > 8000) setConn("No reply: check the PIN", "warn");
+      else if (lastSeen) setConn("Connected", "ok");
+    }, 2500);
+  } catch (e) {
+    setConn("Not connected", "bad");
+    if (e.name !== "NotFoundError") alert(e.message);
+    log("! " + e.message);
+    if (device?.gatt?.connected) device.gatt.disconnect();
+  }
+}
+
+function onDisconnected() {
+  clearInterval(poll); poll = null; chr = null; state = null; lastSeen = 0;
+  setConn("Disconnected", "bad");
+  $("connectCard").classList.remove("hidden");
+  $("disconnectBtn").classList.add("hidden");
+  $("powerBtn").disabled = true;
+  render();
+}
+
+$("connectBtn").onclick = connect;
+$("disconnectBtn").onclick = () => device?.gatt?.disconnect();
+
+$("powerBtn").onclick = async () => {
+  if (!state) return;
+  if (state.on) { await send(commands.off(pin()), "turn off"); }
+  else {
+    if ($("confirmOn").value === "1" &&
+      !confirm("Turn the heater on?\n\nExhaust outside, fuel line connected, nothing blocking the vents, CO alarm nearby.")) return;
+    await send(commands.on(pin()), "turn on");
+  }
+  send(commands.status(pin()), "status");
+};
+
+function maxLevel() { return state?.maxLevel || LIMITS.maxLevel; }
+function currentTarget() {
+  if (pendingTarget !== null) return pendingTarget;
+  if (!state) return uiMode === MODE.LEVEL ? 5 : 20;
+  if (uiMode === MODE.LEVEL) return state.level ?? 5;
+  return state.setTempC ?? 20;
+}
+
+function setMode(m) {
+  uiMode = m; store.set("mode", m); pendingTarget = null;
+  if (chr) {
+    send(commands.mode(m, pin()), m === MODE.LEVEL ? "level mode" : "temperature mode");
+    send(commands.status(pin()), "status");
+  }
+  render();
+}
+$("modeLevel").onclick = () => setMode(MODE.LEVEL);
+$("modeTemp").onclick = () => setMode(MODE.TEMPERATURE);
+
+function nudge(dir) {
+  let t = currentTarget();
+  if (uiMode === MODE.LEVEL) t = clamp(t + dir, LIMITS.minLevel, maxLevel());
+  else if ($("unit").value === "F") {
+    // step one °F, held as Celsius
+    const f = Math.round(t * 9 / 5 + 32) + dir;
+    t = clamp((f - 32) * 5 / 9, LIMITS.minTempC, LIMITS.maxTempC);
+  } else t = clamp(t + dir, LIMITS.minTempC, LIMITS.maxTempC);
+  pendingTarget = t; render();
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(async () => {
+    if (!chr) { pendingTarget = null; render(); return; }
+    if (state && state.mode !== uiMode) await send(commands.mode(uiMode, pin()), "mode");
+    if (uiMode === MODE.LEVEL) await send(commands.level(t, pin(), maxLevel()), "level " + t);
+    else await send(commands.tempC(t, pin(), state?.tempUnit || 0), "temperature " + t + "°C");
+    await send(commands.status(pin()), "status");
+    setTimeout(() => { pendingTarget = null; render(); }, 1500);
+  }, 600);
+}
+$("minus").onclick = () => nudge(-1);
+$("plus").onclick = () => nudge(1);
+
+function render() {
+  if (state && (state.mode === MODE.LEVEL || state.mode === MODE.TEMPERATURE) && pendingTarget === null) {
+    uiMode = state.mode;
+  }
+  $("modeLevel").classList.toggle("active", uiMode === MODE.LEVEL);
+  $("modeTemp").classList.toggle("active", uiMode === MODE.TEMPERATURE);
+  const t = currentTarget();
+  if (uiMode === MODE.LEVEL) {
+    $("target").textContent = state || pendingTarget !== null ? t : "--";
+    $("targetLabel").textContent = "Level (1 to " + maxLevel() + ")";
+    $("targetBar").style.width = ((t - 1) / (maxLevel() - 1) * 100) + "%";
+  } else {
+    $("target").textContent = state || pendingTarget !== null ? showTemp(t) : "--";
+    $("targetLabel").textContent = "Target room temperature";
+    $("targetBar").style.width = ((t - LIMITS.minTempC) / (LIMITS.maxTempC - LIMITS.minTempC) * 100) + "%";
+  }
+  $("room").textContent = state ? showTemp(state.roomTempC) : "--";
+  $("chamber").textContent = state ? showTemp(state.caseTempC) : "--";
+  $("voltage").textContent = state?.voltage ? state.voltage.toFixed(1) + " V" : "--";
+  $("running").textContent = state?.on && state.level ? "Level " + state.level : "--";
+  const p = $("powerBtn");
+  p.classList.toggle("on", !!state?.on);
+  p.textContent = state?.on ? "ON" : "OFF";
+  $("stateText").textContent = !state ? (chr ? "Waiting for the heater…" : "Not connected")
+    : (state.on ? (STEP_NAMES[state.step] || "Running") : (state.step === 4 ? "Cooling down" : "Off"));
+  const err = state?.error;
+  $("errorCard").classList.toggle("hidden", !err);
+  if (err) $("errorText").textContent = ERROR_NAMES[err] || ("Error code " + err);
+}
+render();
+</script>
+</body>
+</html>
