@@ -4,8 +4,12 @@
     Run:  bash tests/run.sh
 """
 
+import hashlib
+import hmac
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -64,11 +68,54 @@ class Hub:
         Thread(target=self.server.serve_forever, daemon=True).start()
 
 
+class FakeBridge:
+    """A Wi-Fi bridge as far as the app sees it. holds: is it connected to the heater?"""
+    KEY = bytes(range(32))
+
+    def __init__(self, port):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", port))
+        self.on, self.holds, self.left, self.off, self.ops, self.address = True, True, 0, False, [], bytes(6)
+        self.start, self.heater = os.urandom(8), {"on": 0, "step": 0}
+        Thread(target=self.run, daemon=True).start()
+
+    def frame(self):
+        d = bytearray(48)
+        d[0:2], d[3], d[5], d[8], d[10], d[12], d[33], d[44] = b"\xaa\x66", self.heater["on"], self.heater["step"], 1, 3, 128, 120, 10
+        return bytes(b ^ b"password"[i % 8] for i, b in enumerate(d))
+
+    def run(self):
+        seq = 0
+        while True:
+            d, at = self.sock.recvfrom(2000)
+            if not self.on or hmac.new(self.KEY, d[:-16], hashlib.sha256).digest()[:16] != d[-16:]:
+                continue
+            op, me, data, code = d[4], d[5:13], d[31:-16], 0
+            if d[13:21] != self.start:
+                code = 1
+            elif op != 1:
+                self.ops.append((op, data))
+                if op == 7:
+                    self.address = data[:6]
+                if op == 2:
+                    self.heater, self.left = {"on": 1, "step": 3}, int.from_bytes(data, "little")
+                if op == 3:
+                    self.heater, self.left = {"on": 0, "step": 0}, 0
+                if op == 6:
+                    self.left = int.from_bytes(data, "little")
+            seq += 1
+            f = self.frame() if self.holds else b""
+            s = struct.pack("<4b4x", 1, 1, 0, -50) + struct.pack("<IBbBBBI", 60, 3 if self.holds else 1, -50, (self.left > 0) << 1, 0, 0, self.left) + self.address
+            s += struct.pack("<IIB", seq, 5, len(f)) + f + bytes(7)
+            a = b"DHR1" + bytes([op]) + me + self.start + bytes([code]) + struct.pack("<H", 0 if code else len(s)) + (b"" if code else s)
+            self.sock.sendto(a + hmac.new(self.KEY, a, hashlib.sha256).digest()[:16], at)
+
+
 class World:
     """One box (or two, for the second house), its Bluetooth and its hub."""
     n = 0
 
-    def __init__(self, houses=1, **fake):
+    def __init__(self, houses=1, bridge=False, **fake):
         World.n += 1
         self.dir = Path(tempfile.mkdtemp())
         self.sys = self.dir / "sys"
@@ -84,12 +131,19 @@ class World:
         self.bluez = None
         self.fake_env = {f"FAKE_{k.upper()}": str(v) for k, v in {"name": "BYD-1A2B3C", **fake}.items()}
         self.start_bluez()
+        self.bridge = None
         p = int(os.environ.get("TEST_PORTS", 21000)) + World.n * 10
         self.port, self.port2, self.state = p, p + 1, self.dir / "state"
         rows = [{"id": A, "name": "Hill", "online": True, "address": "127.0.0.1", "apps": {"diesel-heater": p}}]
         if houses == 2:
             rows.append({"id": B, "name": "Lake", "online": True, "address": "127.0.0.1", "apps": {"diesel-heater": p + 1}})
         self.hub = Hub(p + 2, A, rows)
+        if bridge:
+            self.bridge = FakeBridge(p + 4)
+            self.state.mkdir()
+            (self.state / "bridge.json").write_text(json.dumps({"id": "LAB1", "key": FakeBridge.KEY.hex(), "new": True}))
+            (self.state / "settings.json").write_text(json.dumps({"heater": {"address": "02:AA:00:00:00:01", "name": "BYD-1A2B3C", "known": True}}))
+            self.env.update(HEATER_BRIDGE_AT=f"127.0.0.1:{p + 4}", HEATER_GONE="3")
         self.app = None
         self.start_app()
         if houses == 2:
@@ -443,6 +497,52 @@ class Driving(Case):
         w.do("look")
         w.until(lambda: sum(x["likely"] for x in w.h()["nearby"]) == 2)
         self.assertFalse(w.h()["has_heater"], "never picks by itself")
+
+
+class WithBridge(Case):
+    def test_own_bluetooth_when_the_bridge_is_gone(self):
+        w = self.world(bridge=True)
+        b = w.bridge
+        w.until(lambda: "Wi-Fi bridge" in w.h()["bluetooth"]["adapter"])
+        w.until(lambda: b.address.hex() == "02aa00000001")
+        w.fake(do="unreachable", yes=True)                    # it's connected to the bridge, so nobody else sees it
+        w.until(lambda: w.h()["fresh"])
+        self.assertEqual((w.h()["way"], w.h()["spare"]), ("bridge", False))
+        self.assertTrue(w.do("on", checked=True, minutes=60)["ok"])
+        self.assertEqual(b.left, 3600)
+        # its power goes: the heater burns on, and is free for this box
+        w.fake(do="heater", on=1, step=3)
+        w.fake(do="unreachable", yes=False)
+        b.on = False
+        w.until(lambda: w.h()["way"] == "bluetooth" and w.h()["connected"], 60)
+        h = w.h()
+        self.assertTrue(h["spare"] and "TP-Link" in h["bluetooth"]["adapter"])
+        self.assertAlmostEqual(h["run"]["ends"] - time.time(), 3600, delta=60)
+        self.assertNotIn([3, 1], w.fake()["log"], "a start is never sent again on the other way")
+        self.assertTrue(w.do("limit", minutes=30)["ok"])
+        # it's back, looking for the heater while this box still has it
+        b.holds, b.on, b.heater = False, True, {"on": 1, "step": 3}
+        w.until(lambda: w.h()["way"] == "bridge", 60)
+        w.until(lambda: not any(w.fake()["links"].values()), 15)
+        b.holds = True
+        w.fake(do="unreachable", yes=True)
+        w.until(lambda: w.h()["fresh"] and w.h()["connected"], 30)
+        self.assertFalse(w.h()["spare"])
+        w.until(lambda: abs(b.left - 1800) < 60, 20)
+        self.assertEqual([op for op, _ in b.ops].count(2), 1)
+        self.assertTrue(w.do("off")["ok"])
+        self.assertEqual(b.heater["on"], 0)
+
+    def test_off_reaches_it_the_other_way(self):
+        w = self.world(bridge=True)
+        w.until(lambda: w.h()["fresh"])
+        self.assertTrue(w.do("on", checked=True)["ok"])
+        w.fake(do="heater", on=1, step=3)
+        w.bridge.on = False
+        self.assertFalse(w.do("off")["ok"])
+        self.assertEqual(w.fake()["on"], 1)
+        w.until(lambda: w.fake()["on"] == 0, 60)
+        w.until(lambda: w.h()["run"] is None, 20)
 
 
 class TwoHouses(Case):
