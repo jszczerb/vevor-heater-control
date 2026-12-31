@@ -1,11 +1,11 @@
 # Diesel Heater, the box version
 
-Looks after a Bluetooth diesel heater (the common "AirHeaterBLE" board in many VEVOR-style heaters) from a small Ubuntu computer in the same house. Phones and computers on the home network open its page. The phone page in the folder above this one needs no computer and stays the backup.
+Looks after a Bluetooth diesel heater (the common "AirHeaterBLE" board in many VEVOR-style heaters) from a small Ubuntu computer in the same house. Phones and computers on the home network open its page. The [phone page](../README.md) in the folder above this one works by Bluetooth without a computer. Open it once from this app's settings, and it goes over Wi-Fi through this box first.
 
 ## Install
 
-    tar xzf diesel-heater-1.2.0.tar.gz
-    sudo bash diesel-heater-1.2.0/install.sh
+    tar xzf diesel-heater-1.3.0.tar.gz
+    sudo bash diesel-heater-1.3.0/install.sh
 
 Ubuntu 22.04 or newer. It uses Ubuntu's own Bluetooth and Python packages, so on a normal desktop install nothing is downloaded. The page is on port 8440 (`/etc/default/diesel-heater`).
 
@@ -21,9 +21,12 @@ Disconnect every phone from the heater first, because it hides while something i
 - The page shows the adapter in use, the heater's signal and how many questions the heater answered in the last 10 minutes. Two adapters measure signal differently, so the answers say more.
 - It only connects to the heater, only listens while it looks for it, and never resets an adapter. Another program can use the same adapter or a different one.
 
-## The Bluetooth to Wi-Fi bridge
+## The bridge and touch panel
 
-For a heater that's too far away for the box's Bluetooth: a small board (Seeed Studio XIAO ESP32S3, with its antenna) that sits near the heater on a USB charger, inside the 2.4 GHz Wi-Fi. The app uses it like another adapter.
+For a heater that's too far away for the box's Bluetooth: a small board near the heater, on a USB charger, inside the 2.4 GHz Wi-Fi. The app uses it like another adapter. One program runs on both kinds of board and finds out where it is:
+
+- **With a touch screen:** the 2.8 inch ESP32-S3 board sold as AITRIP and others (PanelLan ZX2D80CE02S-V10). It's a panel for the heater too.
+- **Without:** Seeed Studio XIAO ESP32S3 with its antenna.
 
 Plug the board into the box with a USB cable that carries data, and run:
 
@@ -32,13 +35,31 @@ Plug the board into the box with a USB cable that carries data, and run:
 It asks which Wi-Fi to join, loads the program, and waits until the bridge answers. Then move the board to its charger. Run it again to change the Wi-Fi. It adds Ubuntu's `esptool` the first time, so that once it needs the internet.
 
 - The app finds the bridge by itself on the home network. No address is typed in, and it works with no internet.
-- Only this box can give it orders: each message is signed with a key that's made during setup.
+- Only this box can give it orders over the network: each message is signed with a key that's made during setup.
 - The bridge keeps the time limit too. If the box or the Wi-Fi is gone, it still switches the heater off, the normal way, with the fan cooling it down.
 - It never starts the heater by itself. After a power cut in a timed run it carries on with the time that was left, and if the box doesn't answer within 10 minutes, it switches the heater off.
-- If it's missing, the page says so. It doesn't quietly switch to another adapter.
+- When the bridge is silent for about 45 seconds, the box tries its own Bluetooth and the page says so. It goes back when the bridge answers steadily again. Only the box moves, so the two never fight over the heater. Switching over never sends a start, and the time limit goes on. If the bridge still has power, it keeps the heater to itself, and its time limit with it.
 - Later versions reach the bridge over Wi-Fi, with a button on the page while the heater is off. If a new program doesn't hear from the box within 5 minutes, the old one comes back.
 
-Its light: quick blinks, not set up; slow blinks, no Wi-Fi; a short flash every two seconds, no heater; steady, connected to the heater.
+### The panel
+
+The home screen shows the weather outside, how the heater is, and the time left. The heater's state and **OFF** are on every screen.
+
+- **Off** is one tap, with no PIN.
+- **Start** means picking a time (30 minutes to 12 hours) and holding the button for two seconds, with no PIN. There's no start without a time limit.
+- Level, temperature and more time are one tap away. In temperature mode it shows the heater's own reading as "At the heater".
+- It works with the box and the Wi-Fi down. When the box is back, it takes over what was done on the panel.
+- The weather comes from the App Hub on the box. Without it the panel shows the rest.
+- The screen dims after a minute. The first touch only wakes it, except on OFF.
+- Anyone who can touch the panel can start the heater, so hang it where only the right people reach it.
+
+### A phone at the bridge
+
+The bridge also answers phones by Bluetooth, for when the Wi-Fi is down: open the [phone page](../README.md), tap **Connect by Bluetooth** and pick **Bridge to heater**. A start there takes the heater's own PIN and always has a time limit. Anyone within Bluetooth range who knows that PIN (1234 from the factory) can use it, just as they can with the heater itself, so change it at the heater if that matters.
+
+### The light on the board without a screen
+
+Quick blinks, not set up; slow blinks, no Wi-Fi; a short flash every two seconds, no heater; steady, connected to the heater.
 
 How it works inside is in [../bridge](../bridge/README.md).
 
@@ -54,7 +75,7 @@ How it works inside is in [../bridge](../bridge/README.md).
 
 It can only build four commands: read status, set mode, on/off, and set level or temperature. Fuel pump, altitude, calibration and timer settings are never touched, and the heater's own safety shutdowns stay in charge. Heaters of other families are recognised and left alone: some of them switch on and off with the same command, so guessing would be dangerous.
 
-**Its limit:** if the box loses power or Bluetooth, the heater keeps running until someone stops it. With a bridge, that's only so when the bridge is gone as well, or when no time was set. Keep the exhaust outside and a carbon monoxide alarm working.
+**Its limit:** if the box loses power or Bluetooth, the heater keeps running until someone stops it. With a bridge, that's only so when the bridge has no power as well, or when no time was set. Keep the exhaust outside and a carbon monoxide alarm working.
 
 ## Buttons, and other houses
 
@@ -71,6 +92,7 @@ With an App Hub that knows more houses, the page has a house picker. The box you
 - `GET /health`: version, `level` (ok, warn, bad) and one sentence.
 - `GET /api/status`, `GET /api/status?house=ID`: everything on the page.
 - `POST /api/do` with `X-Diesel-Heater: 1` and JSON: `do` is `on`, `off`, `target`, `limit`, `look`, `take`, `forget`, `adapter`, `lend`, `heater_pin` or `bridge_update`.
+- Of all websites, only the phone page's own address (`PHONE_PAGE` in `dieselheater/__init__.py`) may read the status and send orders. The rules for the PIN are the same there.
 
 ## Parts
 
@@ -80,7 +102,8 @@ With an App Hub that knows more houses, the page has a house picker. The box you
 | `dieselheater/bluez.py` | Ubuntu's Bluetooth over D-Bus, choosing the adapter, signal strength |
 | `dieselheater/heater.py` | The connection, the rules for starting and stopping, the time limit |
 | `dieselheater/bridge.py`, `bridge_setup.py`, `board/` | The Wi-Fi bridge: its messages, its set-up over USB, and the program that goes on it |
-| `dieselheater/houses.py` | The other houses and the PIN, through the App Hub |
+| `dieselheater/panel.py` | The weather for a touch panel |
+| `dieselheater/houses.py` | The other houses, the PIN and the weather, through the App Hub |
 | `dieselheater/web.py`, `static/index.html` | The page and its API |
 | `tests/` | `bash tests/run.sh` runs the whole program against a pretend BlueZ, adapters, heater and hub |
 

@@ -1,13 +1,13 @@
-# Rebuild prompt: Heater Control (diesel heater: phone page, box version and Wi-Fi bridge)
+# Rebuild prompt: Heater Control (diesel heater: phone page, box version, and the bridge with its touch panel)
 
-Version this rebuilds: the phone page and box version 1.2.0 with bridge program 1.0.0, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
+Version this rebuilds: the phone page and box version 1.3.0 with bridge program 1.1.0, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
 Last updated: December 31, 2026.
 
 Paste everything below this line into a new Claude session to rebuild the app from scratch.
 
 ---
 
-There are three parts that share one heater protocol: a phone page (the backup, needs only a phone) and a box version that runs on a small Ubuntu computer in the house. A third part is optional: a small board near the heater that joins its Bluetooth to the home Wi-Fi. Build the phone page first, then the box version and the bridge described further down.
+There are three parts that share one heater protocol: a phone page (needs only a phone; goes over Wi-Fi first when there's a box, and by Bluetooth when the Wi-Fi is down) and a box version that runs on a small Ubuntu computer in the house. A third part is optional: a small board near the heater that joins its Bluetooth to the home Wi-Fi, and can be a touch panel for the heater. Build the phone page first, then the box version and the bridge described further down.
 
 # Part 1: the phone page
 
@@ -16,7 +16,7 @@ Build a small, dependency-free web page that controls a Bluetooth diesel air hea
 ## Stack and hosting
 
 - Plain HTML, CSS and JavaScript ES modules. No build step, no frameworks, no external libraries.
-- Three app files at the repo root: `index.html` (layout, styles, UI logic), `protocol.js` (command building and status parsing), `README.md`. The repo also holds `rebuild_prompt.md`, a copy of this prompt, and `box/`, the box version.
+- App files at the repo root: `index.html` (layout, styles, UI logic), `protocol.js` (command building and status parsing), `ways.js` (the ways over the box and the bridge), `sw.js` and `manifest.webmanifest` and `icon.svg` (so it opens from the home screen without internet), `README.md`, `test_page.mjs`. The repo also holds `rebuild_prompt.md`, a copy of this prompt, and `box/`, the box version.
 - Hosted on GitHub Pages from the main branch, root folder, because Web Bluetooth only works on a secure (HTTPS) page. The repo is public (it holds nothing personal), so Pages is free. Address: https://jszczerb.github.io/vevor-heater-control/
 - Pages is turned on by the repo owner in Settings > Pages > Deploy from a branch > main, / (root).
 
@@ -43,7 +43,7 @@ Build a small, dependency-free web page that controls a Bluetooth diesel air hea
 - Dark, phone-first single column (max width 460px), rounded cards, orange "hot" accent, safe-area padding. theme-color #0f1115.
 - Header "Heater Control" with a connection pill (Not connected / Searching / Connecting / Connected / No reply: check the PIN / Disconnected).
 - If `navigator.bluetooth` is missing, show a card explaining: Chrome on Android, Bluefy on iPhone; disable Connect.
-- Connect card: big "Connect to heater" button and a note to stand near the heater and close the maker's app (one phone at a time). Uses `requestDevice({acceptAllDevices: true, optionalServices: [FFE0 + the Hcalory services]})`. If FFE0 is missing, say which other family it is or that the device isn't a known heater.
+- Connect card: big "Connect to heater" button and a note to stand near the heater and close the maker's app (one phone at a time). Uses `requestDevice({acceptAllDevices: true, optionalServices: [FFE0, the bridge's service, the Hcalory services]})`. If FFE0 is missing, say which other family it is or that the device isn't a known heater.
 - On connect: start notifications, send status, then poll status every 2.5 s; if no reply for 8 s, show "No reply: check the PIN".
 - Writes go through a promise queue, 250 ms apart, using write-with-response when the characteristic supports it.
 - Hero card: room temperature (big), state text (Off / step name / Cooling down / Waiting for the heater), and a round power button. Turning on asks a confirm ("Exhaust outside, fuel line connected, nothing blocking the vents, CO alarm nearby", plus the battery voltage) unless that setting is off. Turning off sends immediately.
@@ -53,8 +53,25 @@ Build a small, dependency-free web page that controls a Bluetooth diesel air hea
 - Supply card (yellow, or red when serious) from `supplyWarning`.
 - The connect card says that the heater talks to one device at a time, and to press "Let go" in the box app first when a home box looks after it.
 - Settings and details (collapsible): the heater's Bluetooth name (kept after connecting), heater PIN (4 digits, default 1234), °F/°C display (default °F), ask before turning on (default yes), detected command format, Disconnect button, and a Bluetooth log (newest first, hex of every command sent and every reply received, capped at 14000 characters).
-- Settings are saved in localStorage under keys prefixed `heater.` (pin, unit, confirmOn, mode, name).
+- Settings are saved in localStorage under keys prefixed `heater.` (pin, unit, confirmOn, mode, name, boxes).
 - Footer safety note: only on/off and level/temperature are changed; fuel pump, altitude and calibration are never touched; keep exhaust outside and a CO alarm nearby.
+
+### Wi-Fi first, Bluetooth when it's down
+
+What a browser allows (checked Dec 31, 2026): Web Bluetooth needs an https page, a tap and a pick from the list each time. Since Chrome's Local Network Access rules, an https page may fetch `http://` addresses at home when the person allows it once, with `targetAddressSpace: "local"` in the fetch and CORS answers from the box. So one https page does both on Chrome for Android. Pass the wrong address space and Chrome refuses, so after a failed try leave the hint out the next time. An iPhone in Bluefy may only do the Bluetooth part.
+
+- Three ways, and the page always shows which one is in use: "wifi" through the box, "bridge" by Bluetooth through the bridge, "bt" by Bluetooth straight to the heater. "bt" works exactly as described above.
+- The box's own page links here with its address in the part after # (`#box=http://...`). The page keeps it in localStorage (`heater.boxes`, up to 8) and takes it out of the address bar. It can also be typed under Settings. No address is ever in the repo.
+- With a box known it starts on Wi-Fi: `GET /api/status` every 2.5 s, the last good address first, then all at once. The heater's last message comes along as hex (`heater.frame`), so the same `parseStatus` draws it. If the box's house has no heater, look at the house in its list that has one (`?house=`).
+- After two misses, or when the box can't reach the heater, show "Connect by Bluetooth" and keep trying Wi-Fi. If the permission is denied, say how to allow it.
+- Bluetooth: look for FFE0 first, then the bridge's service `b8d30001-6c1f-4f0a-9d6e-7a1c5e2f4a10`, then the other families.
+- When Wi-Fi works again: from the bridge go back by itself after two good answers with a fresh reading. Straight on the heater, offer "Go back to Wi-Fi", because it has to let go of the heater first.
+- Over Wi-Fi and through the bridge a start asks, on one sheet, for a tick about the exhaust and the alarm and for a time to run. Over Wi-Fi also the App Hub's PIN, every time, never kept; "until someone switches it off" only at home. Through the bridge there's always a time. If the way changes while the sheet is open, nothing is sent.
+- A start or a change is sent once. With no answer, say that it isn't clear whether it arrived and to check the readings. Never send it again on another way.
+- Off may be repeated: keep it for 5 minutes and send it on whichever way comes back, with a clear card meanwhile. A new start forgets it.
+- Level and temperature over Wi-Fi get a Set button, because they need the PIN.
+- `sw.js` keeps the page's own files and answers from that copy; its cache name holds a hash of the files, and `test_page.mjs` checks it. It never touches the box or anything else.
+- On a wide screen the cards go side by side.
 
 ## README.md
 
@@ -100,7 +117,7 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 - Looking needs nothing. Every button needs the PIN of the hub in the house where the heater is, and without a hub it's off, with one exception: Off on the heater's own home network needs no PIN and no hub (the owner's choice, Dec 31, 2026), so a lockout can never keep the heater burning. Off that comes over Tailscale, through a proxy, passed on by another house's box, or with a Host header that isn't an address or a home name (a website can point its own name at a home box) still needs the PIN. The box remembers its own house id on disk, so Off finds its way with the hub gone. With no reading yet, the big button is Off. A start asks for the PIN every time, plus "exhaust clear and CO alarm working".
 - A house picker shows the other houses. The box that was opened asks the same app in the other house and passes buttons on; the box where the heater is checks everything itself.
 - Away means another house, Tailscale (100.64.0.0/10 and its IPv6 range), a public address or a forwarded request. A start from away also needs: a reading from that moment, no fault, battery 12.2 V or more, carbon monoxide under 30 ppm, and a time limit.
-- POSTs need the header `X-Diesel-Heater: 1` and a JSON body, so another website can't press buttons.
+- POSTs need the header `X-Diesel-Heater: 1` and a JSON body, so another website can't press buttons. One website may: the phone page. `PHONE_PAGE` holds its address, and only that origin gets CORS answers and a yes to OPTIONS, for `/api/` only. The PIN rules are the same for it. The settings have a button "Open the phone page" that passes on the address this page was opened under.
 - API: `/health` (version, level, one sentence), `/api/status[?house=ID]`, `/api/do`.
 
 ## Page
@@ -112,12 +129,18 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 
 `bash box/tests/run.sh` runs the parts and then the whole program against a pretend BlueZ on a private D-Bus, with pretend adapters, heater and hub. Cover: the plugged-in adapter wins, hci numbers swapped, adapter pulled out, off pressed while disconnected, time limit over a restart, wrong PIN, start from away refused for each reason, unknown heater families never written to, Off at home with the hub down and during a PIN lockout, Off from away still asking, busy.
 
-# Part 3: the Bluetooth to Wi-Fi bridge (bridge/ and box/dieselheater/bridge*.py)
+# Part 3: the bridge and touch panel (bridge/ and box/dieselheater/bridge*.py, panel.py)
 
-For a heater that's too far from the box. Board: Seeed Studio XIAO ESP32S3 with its outside antenna, on a USB charger near the heater.
+For a heater that's too far from the box. On a USB charger near the heater. One program for two boards, both ESP32-S3 with 8 MB flash:
 
-## The board's program (C, ESP-IDF 5.4, NimBLE central)
+- PanelLan ZX2D80CE02S-V10 (sold by AITRIP and others), 2.8 inch touch screen, 320 x 240. ST7789 on an 8-bit 8080 bus: D0 to D7 = 16, 40, 15, 7, 41, 42, 2, 1; write 17, data/command 18, reset 3 (shared with the touch chip), light 47 (on when high). Touch FT5x06 or FT6336U on I2C, address 0x38, SDA 8, SCL 9. No RGB LED or buzzer is used.
+- Seeed Studio XIAO ESP32S3 with its outside antenna: a light on GPIO 21 only.
 
+At its start the program resets and looks for the touch chip: there means a panel, absent means the plain board. Remember once found, so a slow touch chip doesn't turn the panel off.
+
+## The board's program (C, ESP-IDF 5.4)
+
+- NimBLE is central (to the heater) and peripheral (for phones).
 - Split it: `core.c` holds every decision and no hardware, so it can be tested on any computer with a pretend clock; `ble.c` the heater's connection; `network.c` the Wi-Fi; `main.c` messages, updates and settings; `pretend.c` a pretend heater for Espressif's QEMU emulator (built with its Ethernet in place of Wi-Fi and software SHA).
 - It builds the four commands itself from an operation and a checked value. Raw commands are never passed on.
 - It scans for the heater's address, connects, asks for a larger MTU, subscribes to FFE1, and reads the status every 3 s. Commands go 250 ms apart, and Off goes before anything that waits.
@@ -128,17 +151,35 @@ For a heater that's too far from the box. Board: Seeed Studio XIAO ESP32S3 with 
 - Two program slots with rollback. An update is ordered by a signed message with size and SHA-256, fetched from the box over HTTP, only while nothing burns and no time runs, and kept only after the box has been heard; otherwise the old one returns after 5 minutes.
 - Wi-Fi name, password and key live in a small flash part of their own, written over USB. They are never in the repo or the package.
 
+## The panel
+
+- `panel.c` (screens and touches), `reading.c` (the heater's numbers), `gfx.c` and `fonts.c` (drawing; letters from Inter) have no hardware in them, so `test_panel.py` can tap them on any computer and save pictures. `screen.c` is the hardware.
+- Every screen has a strip at the bottom with the heater's state and OFF (or Start). Off is one tap, no PIN, also as the first touch on a dimmed screen. Any other first touch only wakes it. Dim after 60 s.
+- Start: pick a time (30 minutes to 12 hours, 2 hours to begin with), then hold the button 2 s; sliding off cancels. No PIN (the owner's choice). Never a start without a time limit. The same checks as any start: connected, a fresh reading, not cooling down.
+- Home: the outside weather (now, feels like, high, low, chance of rain or snow) and the heater (state, time left, battery warning, fault, carbon monoxide). The heater's room reading is not on the home screen; a spot and a field in the message are free for an indoor temperature from another sensor later. In temperature mode the heater screen shows it as "At the heater".
+- Heater: level or temperature, mode, more time. About: versions, Wi-Fi, turn the picture over, brightness. Temperatures are in °F.
+- The weather comes from the App Hub's `/api/state` (houses[here].state.weather) through the box, by a signed message (operation 12) once a minute. Old weather says how old it is. Without it the panel shows the heater alone.
+- What's done on the panel is counted in the status, with what it was and how long ago. The box takes it over: time limit, last start, event list. If the box was gone meanwhile, it catches up.
+
+## Phones at the bridge
+
+- The heater takes one connection, and the bridge keeps it. So for when the Wi-Fi is down the bridge offers phones a BLE service of its own (name "Bridge to heater", service `b8d30001-...`, one characteristic `b8d30002-...` with write and notify). It must not look like a heater to the box's search.
+- `phone.c` checks and answers: operation, the heater's PIN, data; only status, on, off, mode, target, limit; on and limit always with a time; Off with any PIN. Same decisions in `core.c`, so the time limit holds when the phone leaves. Counted like a touch on the panel (+64).
+- Answers in pieces of 20 bytes, so no larger MTU is needed. Two phones at most, let go after a silent minute.
+
 ## The box side
 
-- The bridge is one more adapter in the list. Setting it up picks it. It never falls back quietly to another one, and works on a box with no Bluetooth of its own.
+- When the bridge is silent for 45 s, use this box's own best adapter for now (not saved as the choice), say so on the page, and ask the bridge every 15 s. Go back when it holds the heater already, or after 2 good answers without a connection of our own, 4 with one, doubling up to 32 when it keeps changing. Only the box ever moves. Never send a start on switching; send the time limit and a waiting Off.
+
+- The bridge is one more adapter in the list. Setting it up picks it. It works on a box with no Bluetooth of its own.
 - Finding it with no fixed address: ask where it was last, then broadcast on each home network, then ask each address in it slowly (a firewall may drop answers to a broadcast; and too many unanswered addresses at once block the way out, so use several sockets and a pause).
 - The box and the bridge keep the same time limit. If the box has lost its own, it takes over the bridge's.
 - The app's finished board files are in `box/dieselheater/board/` with `program.json` (version, sizes, SHA-256), and served at `/bridge.bin`.
-- `sudo diesel-heater bridge`: waits for a board on USB (maker 303a), offers the Wi-Fi this box is on (from NetworkManager) or asks, makes a new key, loads everything with Ubuntu's `esptool` and `--no-stub` (Ubuntu's package lacks the helper for this chip), restarts the app, and waits until the bridge answers.
+- `sudo diesel-heater bridge`: waits for a board on USB (maker 303a; other USB-serial chips only after asking), offers the Wi-Fi this box is on (from NetworkManager) or asks, makes a new key, loads everything with Ubuntu's `esptool` and `--no-stub` (Ubuntu's package lacks the helper for this chip), restarts the app, and waits until the bridge answers.
 
 ## Tests
 
-`python3 bridge/test_core.py` for the decisions, with random orders, lost connections and restarts. In the emulator with the whole box app: set-up into an empty board, start, level, stop, time limit with the box gone, crash and power cut in a timed run, forged and repeated messages, updates (wrong checksum, good one, one that never hears the box), finding it over DHCP and behind a firewall. The emulator keeps old code after a soft restart, so start it afresh after an update.
+`python3 bridge/test_core.py` for the decisions, with random orders, lost connections and restarts, and what a phone may ask. `python3 bridge/test_panel.py` for the panel. `node test_page.mjs` for the phone page's logic; then the page in a real headless Chrome with a pretend `navigator.bluetooth`, the real box app, the box going away and coming back, and the local network permission allowed and denied. In the emulator with the whole box app: set-up into an empty board, start, level, stop, time limit with the box gone, crash and power cut in a timed run, forged and repeated messages, updates (wrong checksum, good one, one that never hears the box), finding it over DHCP and behind a firewall. The emulator keeps old code after a soft restart, so start it afresh after an update.
 
 # Both the box and the phone page
 
@@ -147,7 +188,8 @@ For a heater that's too far from the box. Board: Seeed Studio XIAO ESP32S3 with 
 
 - Never send anything but commands 1 to 4. No pump, fuel, altitude, calibration or timer writes.
 - Never override the heater's own shutdowns.
-- Never fall back to another adapter or another heater without saying so.
+- Never fall back to another adapter, another way or another heater without saying so.
+- Never repeat a start by itself, on any way.
 
 ## Project rules
 
@@ -157,8 +199,9 @@ For a heater that's too far from the box. Board: Seeed Studio XIAO ESP32S3 with 
 ## Current status and known gaps (Dec 31, 2026)
 
 - Phone page: live since Dec 14, 2026. First tried on the real heater Dec 31, 2026: connected the first time, encrypted AA66 format, the default PIN, highest level 10. It started from the page and lit on a weak battery (10.0 V while lighting, 11.1 V once running). The low-battery warning, Bluetooth name and logged replies were added afterwards and tried only with a pretend heater.
-- Box version 1.0.0 ran on a real box on Dec 31, 2026, but took the built-in Bluetooth for a plugged-in one, and hadn't found the heater. 1.1.0 fixes the choice and adds the bridge. 1.2.0 adds Off without the PIN at home, and tells the hub when not to update. Both tested only with pretend equipment. Still to try with a box: the real heater, and reading the live signal.
-- Bridge program 1.0.0: compiled for the real board and tested only in the emulator with a pretend heater. Still to try: real Bluetooth, real Wi-Fi, both at once on one antenna, and loading over real USB.
+- Box version 1.0.0 ran on a real box on Dec 31, 2026, but took the built-in Bluetooth for a plugged-in one, and hadn't found the heater. 1.1.0 fixes the choice and adds the bridge. 1.2.0 adds Off without the PIN at home, and tells the hub when not to update. 1.3.0 adds the touch panel, the box's own Bluetooth as the bridge's backup, and the phone page's Wi-Fi way. These were tested only with pretend equipment. Still to try with a box: the real heater, and reading the live signal.
+- Phone page over Wi-Fi: tested in Chrome 158 on a computer, with its local network rules on. Still to try: Chrome on the real phone, with the box at home and over Tailscale.
+- Bridge program 1.1.0: compiled for the real boards and tested only in the emulator with a pretend heater, screen and phone. Still to try: the real screen, touch and light and which way up it is, real Bluetooth to the heater and to a phone together with Wi-Fi on one antenna, range, and loading over real USB (the touch screen board seems to have no BOOT button).
 - The heater's Bluetooth name isn't known yet.
 - Hcalory-format heaters are detected but not supported.
 - Options not taken: Home Assistant, native phone app.
