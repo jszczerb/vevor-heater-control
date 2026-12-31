@@ -22,6 +22,7 @@ POLL = 4
 RUN_TIMES = (30, 60, 120, 180, 240, 360, 480, 720)
 CO_LIMIT = 30                 # ppm: no start from away above this
 LEND_MINUTES = 10
+SILENT = 15 * 60               # a heater that said nothing for this long no longer holds up an update of the app
 
 
 class No(Exception):
@@ -777,6 +778,24 @@ class Heater:
         if self.run and s["on"]:
             text += f", off in {max(1, round((self.run['ends'] - time.time()) / 60))} min"
         return "ok", text
+
+    def busy(self) -> str:
+        """Why this is a bad moment to replace this program, for the App Hub, or nothing. A heater that stopped answering
+        doesn't hold up updates for ever: the time limit is on disk, and a newer version may be what it needs."""
+        s, silent = self.state, self.clock() - self.heard
+        if self.acting.locked():
+            return "The heater is getting an order right now. Try again in a minute."
+        if s and s["on"] and silent < SILENT:
+            return "The heater is running. Switch it off first."
+        if s and s["step"] == 4 and silent < SILENT:
+            return "The heater is cooling down. Wait until its fan stops."
+        if self.set.get("heater") and s is None and self.stage != "lent" and self.clock() - self.born < 60:
+            return "The heater hasn't been read yet. Try again in a minute."
+        if self.run and time.time() < self.run["ends"] + SILENT and not (self.fresh() and not s["on"]):
+            return "The heater has a time limit running and isn't answering. Check that it's off first."
+        if self.on_bridge and self.bridge.answers and self.bridge.state.get("update") in (1, 3):
+            return "The Wi-Fi bridge is getting its new program. Try again in a few minutes."
+        return ""
 
     async def close(self):
         """Leave the heater free for a phone when the program stops. The heater itself keeps doing what it does."""

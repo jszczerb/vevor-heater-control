@@ -96,6 +96,7 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 ## Houses, PIN and starting from away
 
 - Works with the App Hub on the same box (http://127.0.0.1:8400): `/api/houses` lists the houses and where each box is now, `/api/pin` (POST with header `X-App-Hub: 1`) checks the hub's PIN. The hub's card is /etc/app-hub/apps.d/diesel-heater.json.
+- For hub 0.3.0: `/health` has a `busy` sentence while the heater runs, cools down or gets an order, or a time limit is on and it doesn't answer, so the hub starts no update then. A heater that's been silent for 15 minutes (15 minutes past its time limit, if it has one) no longer holds updates up. The card's `live` list names run.json, last-start.json, settings.json and bridge.json. Going back to an old version leaves those alone: a time limit is no use if the box forgot which heater it's for, and the bridge's key has to match the board.
 - Looking needs nothing. Every button needs the PIN of the hub in the house where the heater is; without a hub the buttons are off. A start asks for the PIN every time, plus "exhaust clear and CO alarm working".
 - A house picker shows the other houses. The box that was opened asks the same app in the other house and passes buttons on; the box where the heater is checks everything itself.
 - Away means another house, Tailscale (100.64.0.0/10 and its IPv6 range), a public address or a forwarded request. A start from away also needs: a reading from that moment, no fault, battery 12.2 V or more, carbon monoxide under 30 ppm, and a time limit.

@@ -60,6 +60,8 @@ It can only build four commands: read status, set mode, on/off, and set level or
 
 Looking needs nothing. Every button needs the PIN of the App Hub on the box where the heater is, and without a hub the buttons stay off. A start asks for the PIN every time, and asks about the exhaust and the alarm.
 
+The hub starts no update of this app while the heater runs or cools down (hub 0.3.0 and newer). If a new version doesn't work out and the hub goes back to the old one, a running time limit, the chosen heater and the bridge's key stay as they are.
+
 With an App Hub that knows more houses, the page has a house picker. The box you opened asks the same app in the other house. From another house, or over Tailscale, a start also needs a reading from that moment, no fault, a battery of 12.2 V or more, no carbon monoxide reading of 30 ppm or more, and a time to run, at most 12 hours. The box where the heater is checks all of this itself. Everyone sees where the start came from.
 
 ## For programs

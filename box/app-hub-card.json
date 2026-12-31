@@ -1,3 +1,4 @@
 {"id": "diesel-heater", "name": "Diesel Heater", "what": "Heat on and off, level and readings", "icon": "flame", "color": "#e0653a",
  "service": "diesel-heater", "port": {"file": "/etc/default/diesel-heater", "key": "HEATER_PORT", "usual": 8440}, "health": "/health",
- "paths": ["/opt/diesel-heater", "/etc/default/diesel-heater", "/var/lib/diesel-heater", "/etc/systemd/system/diesel-heater.service", "/usr/local/bin/diesel-heater"]}
+ "paths": ["/opt/diesel-heater", "/etc/default/diesel-heater", "/var/lib/diesel-heater", "/etc/systemd/system/diesel-heater.service", "/usr/local/bin/diesel-heater"],
+ "live": ["/var/lib/diesel-heater/run.json", "/var/lib/diesel-heater/last-start.json", "/var/lib/diesel-heater/settings.json", "/var/lib/diesel-heater/bridge.json"]}

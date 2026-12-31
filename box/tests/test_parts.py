@@ -1,12 +1,16 @@
 """The heater's language, choosing an adapter, and the odd bits that don't need the whole program."""
 
+import json
 import struct
 import sys
+import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
 from dieselheater import bluez, protocol as p  # noqa: E402
+from dieselheater.heater import Heater  # noqa: E402
 from dieselheater.web import from_away  # noqa: E402
 
 DONGLE = {"address": "D1", "usb": "2357:0604", "external": True, "product": "TP-Link UB500", "hci": "hci1", "path": "/1"}
@@ -102,6 +106,32 @@ class Away(unittest.TestCase):
                          ("100.101.2.3", True), ("fd7a:115c:a1e0::5", True), ("8.8.8.8", True), ("nonsense", True)):
             self.assertEqual(from_away(ip, {}), away, ip)
         self.assertTrue(from_away("127.0.0.1", {"Tailscale-User-Login": "x"}))
+
+
+class Busy(unittest.TestCase):
+    def test_a_silent_heater_does_not_hold_up_updates_for_ever(self):
+        now, lock = [10000.0], type("L", (), {"locked": lambda s: False})()
+        h = Heater.__new__(Heater)
+        h.clock, h.acting, h.born, h.stage, h.set, h.adapter, h.bridge = lambda: now[0], lock, 0, "looking", {"heater": {"address": "x"}}, None, type("B", (), {"answers": False})()
+        def at(silent, on=True, step=3, run=None):
+            h.state, h.heard, h.run = {"on": on, "step": step}, now[0] - silent, run or {}
+            return h.busy()
+        self.assertIn("running", at(5))
+        self.assertIn("running", at(800))
+        self.assertEqual(at(1000), "")
+        self.assertIn("cooling", at(5, False, 4))
+        self.assertEqual(at(5, False, 0), "")
+        self.assertIn("time limit", at(1000, run={"ends": time.time() + 600}))
+        self.assertIn("time limit", at(1000, run={"ends": time.time() - 600}))
+        self.assertEqual(at(1000, run={"ends": time.time() - 1000}), "")
+        self.assertEqual(at(5, False, 0, {"ends": time.time() + 600}), "", "read just now, and it's off")
+        h.state, h.run, h.born = None, {}, now[0] - 5
+        self.assertIn("hasn't been read", h.busy())
+
+    def test_the_card_names_what_going_back_must_leave_alone(self):
+        card = json.loads((HERE.parent / "app-hub-card.json").read_text())
+        self.assertEqual({Path(p).name for p in card["live"]}, {"run.json", "last-start.json", "settings.json", "bridge.json"})
+        self.assertTrue(all(str(Path(p).parent) in card["paths"] for p in card["live"]))
 
 
 if __name__ == "__main__":

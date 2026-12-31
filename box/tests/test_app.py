@@ -299,6 +299,31 @@ class Driving(Case):
         self.assertTrue(w.do("off", headers=far)["ok"])
         self.assertIsNone(w.h()["run"])
 
+    def test_busy_for_the_hub(self):
+        """The App Hub leaves the app alone while it says why it's a bad moment."""
+        w = self.world()
+        busy = lambda: w.get(path="/health").get("busy", "")
+        w.until(lambda: "TP-Link" in w.h()["bluetooth"]["adapter"])
+        self.assertEqual(busy(), "", "no heater chosen, nothing to wait for")
+        w.set_up()
+        self.assertNotIn("busy", w.get(path="/health"))
+        self.assertTrue(w.do("on", checked=True, minutes=60)["ok"])
+        self.assertIn("is running", busy())
+        w.app.kill(), w.app.wait()
+        w.start_app()                            # also right after a restart, before and after the first reading
+        self.assertTrue(busy())
+        w.until(lambda: "is running" in busy())
+        w.fake(do="unreachable", yes=True)
+        w.until(lambda: not w.h()["connected"])
+        self.assertIn("is running", busy())
+        w.fake(do="unreachable", yes=False)
+        w.until(lambda: w.h()["fresh"] and w.h()["connected"], 60)
+        self.assertTrue(w.do("off")["ok"])
+        w.fake(do="heater", step=4)
+        w.until(lambda: "cooling down" in busy())
+        w.fake(do="heater", step=0)
+        w.until(lambda: not busy())
+
     def test_off_when_time_is_up(self):
         w = self.world().set_up()
         self.assertTrue(w.do("on", checked=True, minutes=30)["ok"])

@@ -112,8 +112,9 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
                 if url.path == "/bridge.bin":    # the bridge's program, for the bridge itself; there's nothing secret in it
                     return self.send(200, (PROGRAM / "bridge.bin").read_bytes(), "application/octet-stream")
                 if url.path == "/health":
-                    level, text = in_loop(now(heater.health), 5)
-                    return self.send(200, {"app": APP_ID, "name": NAME, "version": __version__, "ok": True, "level": level, "text": text})
+                    (level, text), busy = in_loop(now(lambda: (heater.health(), heater.busy())), 5)
+                    return self.send(200, {"app": APP_ID, "name": NAME, "version": __version__, "ok": True, "level": level, "text": text,
+                                           **({"busy": busy} if busy else {})})
                 if url.path == "/api/status":
                     house = parse_qs(url.query).get("house", [""])[0]
                     me = mine(away)
