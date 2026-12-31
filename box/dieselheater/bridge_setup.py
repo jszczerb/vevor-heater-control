@@ -45,14 +45,16 @@ def tool() -> list[str]:
     return have()
 
 
-def boards() -> list[str]:
-    """Serial ports with an Espressif chip's own USB (303a)."""
+OWN_USB, ADAPTER = ("303a",), ("1a86", "10c4")           # the chip's own USB, and the usual USB-to-serial chips some boards have instead
+
+
+def boards(makers=OWN_USB) -> list[str]:
     out = []
-    for tty in sorted(Path("/sys/class/tty").glob("ttyACM*")):
+    for tty in sorted(Path("/sys/class/tty").glob("tty[AU][CS][MB]*")):
         d = (tty / "device").resolve()
         for up in (d, *d.parents):
             if (up / "idVendor").exists():
-                if (up / "idVendor").read_text().strip() == "303a":
+                if (up / "idVendor").read_text().strip() in makers:
                     out.append(f"/dev/{tty.name}")
                 break
     return out
@@ -69,8 +71,12 @@ def find_board() -> str:
             return got[0]
         if n == 0:
             print("Plug the board into this computer with a USB cable that carries data. Waiting for it...")
+        if n == 8:                                       # it may be something else, such as a radio's cable, so it's left alone without a yes
+            for port in boards(ADAPTER):
+                if input(f"Is the board the one at {port}? Anything else there would be disturbed. [y/N] ").strip().lower() in ("y", "yes"):
+                    return port
         time.sleep(1)
-    raise Stop("No board showed up. Try another cable: many only charge. If that doesn't help, hold the board's BOOT button while you plug it in, then run this again.")
+    raise Stop("No board showed up. Try another cable: many only charge. If that doesn't help and the board has a BOOT button, hold it while you plug it in, then run this again.")
 
 
 def nm(*what: str) -> str:
@@ -130,7 +136,7 @@ def load(port: str, name: str, word: str, key: bytes) -> str:
     if p.returncode or said.lower().count("hash of data verified") < len(parts):
         if re.search(r"This chip is|not ESP32-S3|Wrong --chip", said):
             raise Stop("This isn't an ESP32-S3 board, so the program doesn't fit it.")
-        raise Stop("Loading didn't work. Hold the board's BOOT button while you plug it in, then run this again. What it said:\n" + "\n".join(said.strip().splitlines()[-6:]))
+        raise Stop("Loading didn't work. Unplug the board and plug it in again, with its BOOT button held if it has one, then run this again. What it said:\n" + "\n".join(said.strip().splitlines()[-6:]))
     mac = re.search(r"MAC:\s+([0-9a-f:]{17})", said)
     return mac.group(1).replace(":", "")[-6:].upper() if mac else secrets.token_hex(3).upper()
 
@@ -176,6 +182,8 @@ def main(port: int) -> int:
         if not got:
             raise Stop(f"The program is on the board, but the bridge hasn't shown up on the network yet. Unplug it, plug it in again and look at the app in a minute.\n"
                        f"If it still doesn't show: \"{name}\" has to be a 2.4 GHz network, not a guest network, with the right password. Run this again to change it.")
+        if got.get("screen"):
+            print("It's the board with the touch screen, so it's a panel for the heater too. If its picture is upside down: tap the top right corner, then \"Turn picture around\".")
         print(f"The bridge works (version {got['version']}{', Wi-Fi signal ' + str(got['wifi']) + ' dBm' if got['wifi'] else ''}).\n"
               "Unplug it, and plug it into a USB charger near the heater. The app uses it from now on.")
         return 0

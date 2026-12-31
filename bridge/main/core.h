@@ -2,7 +2,7 @@
 //
 // The rules it keeps:
 // - Only four commands can be built: read status, set mode, on/off, and set level or temperature.
-// - It never starts the heater by itself. A start is one order from the paired box, sent once, never kept.
+// - It never starts the heater by itself. A start is one order from the paired box or one long press on the touch panel, sent once, never kept.
 // - Off is kept until the heater itself says it's off, also over a restart.
 // - A time limit is kept here too, so the heater goes off when the box or the Wi-Fi is gone.
 #pragma once
@@ -12,7 +12,7 @@
 #define FRAME_MAX 64
 #define PAYLOAD_MAX 1100
 
-enum { OP_STATUS = 1, OP_ON, OP_OFF, OP_MODE, OP_TARGET, OP_LIMIT, OP_HEATER, OP_SCAN, OP_FOUND, OP_LEND, OP_UPDATE };
+enum { OP_STATUS = 1, OP_ON, OP_OFF, OP_MODE, OP_TARGET, OP_LIMIT, OP_HEATER, OP_SCAN, OP_FOUND, OP_LEND, OP_UPDATE, OP_INFO };
 enum { DONE = 0, AGAIN, STALE, NOT_CONNECTED, NO_READING, ALREADY_ON, COOLING, BAD, TIMED, NOT_SENT, RUNNING, NO_HEATER };
 enum { LINK_NONE = 0, LINK_LOOKING, LINK_CONNECTING, LINK_CONNECTED, LINK_LENT, LINK_WRONG };
 enum { WHY_NONE = 0, WHY_ORDER, WHY_TIME, WHY_RESTART };
@@ -43,6 +43,9 @@ typedef struct {
     uint64_t run_end, run_since, saved_at, polled_at, off_at, lent_until, heard_at, boot_at;
     uint8_t calm;                     // messages in a row without a flame
     uint8_t why, offs;                // why it last switched off, and how often it did so by itself
+    bool screen;                      // it has a touch panel
+    uint8_t acts, act;                // how often something was done on the panel, and what it was last
+    uint64_t act_at;
     bool restored;                    // the time limit comes from before a restart, and the box hasn't been heard since
 } core_t;
 
@@ -50,6 +53,8 @@ void core_init(core_t *c, const saved_t *kept, core_calls_t call, uint64_t now);
 void core_link(core_t *c, uint8_t link);
 void core_frame(core_t *c, const uint8_t *d, int len, uint64_t now);
 uint8_t core_order(core_t *c, uint8_t op, const uint8_t *in, int len, uint64_t now);   // an order that was checked to come from the box
+uint8_t core_touched(core_t *c, uint8_t op, const uint8_t *in, int len, uint64_t now); // the same, from a finger on the panel
+uint32_t core_left(const core_t *c, uint64_t now);      // seconds until it switches the heater off, 0: no time limit
 void core_heard(core_t *c, uint64_t now);
 void core_tick(core_t *c, uint64_t now);
 bool core_wants_link(const core_t *c, uint64_t now);

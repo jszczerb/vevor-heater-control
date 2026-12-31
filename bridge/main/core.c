@@ -28,10 +28,10 @@ static bool has_heater(const core_t *c) {
     return memcmp(c->s.addr, none, 6) != 0;
 }
 
-static uint32_t left(const core_t *c, uint64_t now) { return c->s.run && c->run_end > now ? (c->run_end - now + S - 1) / S : 0; }
+uint32_t core_left(const core_t *c, uint64_t now) { return c->s.run && c->run_end > now ? (c->run_end - now + S - 1) / S : 0; }
 
 static void save(core_t *c, uint64_t now) {
-    c->s.left_s = left(c, now);
+    c->s.left_s = core_left(c, now);
     c->saved_at = now;
     c->call.save(&c->s);
 }
@@ -179,6 +179,15 @@ uint8_t core_order(core_t *c, uint8_t op, const uint8_t *in, int len, uint64_t n
     return BAD;
 }
 
+// The box reads from the count that someone was at the panel, and takes over what they did.
+uint8_t core_touched(core_t *c, uint8_t op, const uint8_t *in, int len, uint64_t now) {
+    if (op != OP_ON && op != OP_OFF && op != OP_MODE && op != OP_TARGET && op != OP_LIMIT) return BAD;
+    if ((op == OP_ON || op == OP_LIMIT) && (len != 4 || !get32(in))) return BAD;      // at the panel there's always a time limit
+    uint8_t r = core_order(c, op, in, len, now);
+    if (r == DONE || (op == OP_OFF && r == NOT_CONNECTED)) c->acts++, c->act = op, c->act_at = now;
+    return r;
+}
+
 void core_tick(core_t *c, uint64_t now) {
     if (c->s.run && now >= c->run_end) want_off(c, WHY_TIME, now);
     else if (c->s.run && c->restored && now - c->boot_at > ALONE) want_off(c, WHY_RESTART, now);
@@ -201,12 +210,17 @@ int core_status(const core_t *c, uint8_t *o, uint64_t now) {
     o[6] = c->s.off_wanted | c->s.run << 1 | (c->restored && c->s.run) << 2;
     o[7] = c->why;
     o[8] = c->offs;
-    put32(o + 9, left(c, now));
+    put32(o + 9, core_left(c, now));
     memcpy(o + 13, c->s.addr, 6);
     put32(o + 19, c->frame_seq);
     uint64_t age = c->frame_seq ? now - c->frame_at : 0xFFFFFFFF;
     put32(o + 23, age > 0xFFFFFFFF ? 0xFFFFFFFF : age);
     o[27] = c->frame_len;
     memcpy(o + 28, c->frame, c->frame_len);
-    return 28 + c->frame_len;
+    uint8_t *e = o + 28 + c->frame_len;       // newer than the rest, so at the end
+    e[0] = c->screen;
+    e[1] = c->acts;
+    e[2] = c->act;
+    put32(e + 3, c->act_at ? (now - c->act_at) / S : 0);
+    return 35 + c->frame_len;
 }

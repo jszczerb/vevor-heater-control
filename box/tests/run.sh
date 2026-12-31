@@ -3,7 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 PY="${PY:-/usr/bin/python3}"
 out="$(mktemp -d)"
-"$PY" -B -W ignore -m unittest test_parts || exit 1
+"$PY" -B -W ignore -m unittest test_parts test_panel || exit 1
 list=$("$PY" -B - <<'P'
 import unittest
 def walk(s):

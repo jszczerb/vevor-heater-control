@@ -1,12 +1,16 @@
 // A pretend heater instead of Bluetooth, for running the real program in the emulator. Never in the board's build.
 // UDP port 8442 takes one word: gone, back, hand_on, hand_off, deaf (ignores off), hears, or volts 118.
+// For the pretend screen: touch X Y MILLISECONDS, and shot, which answers with the picture in pieces.
 #include "core.h"
 #include "link.h"
+#include "gfx.h"
+#include "screen.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "lwip/sockets.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,6 +50,26 @@ bool link_write(const uint8_t c[8], bool urgent) {
     return true;
 }
 
+static uint16_t band[SCREEN_W * BAND], glass[SCREEN_W * SCREEN_H];
+static int fx, fy;
+static uint64_t f_until;
+bool screen_start(bool turned, bool sure) { return true; }
+uint16_t *screen_band(void) { return band; }
+void screen_send(int i) { memcpy(glass + i * BAND * SCREEN_W, band, sizeof band); }
+void screen_turn(bool turned) { ESP_LOGI("pretend", "turned %d", turned); }
+void screen_light(int percent) { ESP_LOGI("pretend", "light %d", percent); }
+int screen_finger(int *x, int *y) { *x = fx, *y = fy; return now_ < f_until; }
+
+static void shot(const struct sockaddr_in *to) {
+    static uint8_t d[1282];
+    for (int i = 0; i < 120; i++) {
+        d[0] = i;
+        memcpy(d + 2, (uint8_t *)glass + i * 1280, 1280);
+        sendto(cmd_sock, d, sizeof d, 0, (const void *)to, sizeof *to);
+        if (i % 8 == 7) vTaskDelay(1);
+    }
+}
+
 static void hear(void) {
     if (cmd_sock < 0) {
         struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(8442)};
@@ -53,7 +77,9 @@ static void hear(void) {
         bind(cmd_sock, (void *)&a, sizeof a);
     }
     char w[32] = "";
-    int n = recv(cmd_sock, w, 31, MSG_DONTWAIT);
+    struct sockaddr_in from;
+    socklen_t fl = sizeof from;
+    int n = recvfrom(cmd_sock, w, 31, MSG_DONTWAIT, (void *)&from, &fl);
     if (n <= 0) return;
     w[n] = 0;
     if (!strcmp(w, "gone")) gone = true;
@@ -63,6 +89,9 @@ static void hear(void) {
     if (!strcmp(w, "hand_on") && !on) on = true, go(1);
     if (!strcmp(w, "hand_off") && on) on = false, go(4);
     if (!strncmp(w, "volts ", 6)) volts = atoi(w + 6);
+    int ms;
+    if (sscanf(w, "touch %d %d %d", &fx, &fy, &ms) == 3) f_until = now_ + ms;
+    if (!strcmp(w, "shot")) shot(&from);
     if (!strcmp(w, "crash")) abort();
 }
 

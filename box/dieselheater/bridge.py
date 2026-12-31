@@ -28,7 +28,7 @@ from .bluez import BtError
 
 log = logging.getLogger(__name__)
 PORT = 8441
-STATUS, ON, OFF, MODE, TARGET, LIMIT, HEATER, SCAN, FOUND, LEND, UPDATE = range(1, 12)
+STATUS, ON, OFF, MODE, TARGET, LIMIT, HEATER, SCAN, FOUND, LEND, UPDATE, INFO = range(1, 13)
 OK, AGAIN, STALE, NOT_CONNECTED, NO_READING, ALREADY_ON, COOLING, BAD, TIMED, NOT_SENT, RUNNING, NO_HEATER = range(12)
 WORDS = {NOT_CONNECTED: "The bridge isn't connected to the heater right now.", NO_READING: "The bridge has no fresh reading from the heater.",
          ALREADY_ON: "The heater is already on.", COOLING: "The heater is still cooling down. Try again in a few minutes.",
@@ -104,7 +104,7 @@ class Bridge(asyncio.DatagramProtocol):
         return self.there and asyncio.get_running_loop().time() - self.heard < 20
 
     def as_adapter(self) -> dict:
-        return {"path": "bridge", "hci": "", "address": "BRIDGE-" + self.conf["id"], "usb": "", "product": "Wi-Fi bridge", "external": True,
+        return {"path": "bridge", "hci": "", "address": "BRIDGE-" + self.conf["id"], "usb": "", "product": "Touch panel (Wi-Fi bridge)" if self.state.get("screen") else "Wi-Fi bridge", "external": True,
                 "powered": True, "links": 0, "bridge": True}
 
     # --- messages ---------------------------------------------------------------------------------
@@ -224,7 +224,9 @@ class Bridge(asyncio.DatagramProtocol):
             return {}
         up, link, rssi, flags, why, offs, left = struct.unpack("<IBbBBBI", d[8:21])
         seq, age, n = struct.unpack("<IIB", d[27:36])
-        return {"version": ".".join(map(str, d[:3])), "wifi": struct.unpack("b", d[3:4])[0], "reset": d[4], "update": d[5], "percent": d[6], "on_trial": bool(d[7]),
+        more = d[36 + n:]                        # from bridge 1.1.0 on: has it a touch panel, and what was done there
+        acts, act, act_age = struct.unpack("<BBI", more[1:7]) if len(more) >= 7 else (0, 0, 0)
+        return {"screen": bool(more[:1] and more[0]), "acts": acts, "act": act, "act_age": act_age, "version": ".".join(map(str, d[:3])), "wifi": struct.unpack("b", d[3:4])[0], "reset": d[4], "update": d[5], "percent": d[6], "on_trial": bool(d[7]),
                 "up": up, "link": LINKS.get(link, "none"), "signal": rssi, "off_wanted": bool(flags & 1), "timed": bool(flags & 2), "restarted": bool(flags & 4),
                 "why": why, "offs": offs, "left": left, "address": ":".join(f"{x:02X}" for x in d[21:27]), "seq": seq, "age": age / 1000, "frame": d[36:36 + n]}
 

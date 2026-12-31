@@ -13,7 +13,7 @@ import asyncio
 import logging
 import time
 
-from . import bluez, bridge as br, protocol as p, store
+from . import bluez, bridge as br, panel, protocol as p, store
 from .bridge import Bridge
 
 log = logging.getLogger(__name__)
@@ -35,6 +35,9 @@ class Heater:
         self.limit_gone = False                           # the time limit was taken off here, and the bridge doesn't know yet
         self.told: tuple = ()                             # which bridge, since which start, knows about which heater
         self.bridge_seq = self.bridge_offs = self.bridge_version = None
+        self.weather = lambda: None                       # the weather outside, for a touch panel
+        self.panel_told: tuple = (b"", None, -1e9)        # what the panel was told last, and when
+        self.panel_at = -1e9                              # when it was last used
         self.bridge_free = False                          # it was told to leave the heater alone
         self.set = store.read("settings.json", {})        # adapter, heater (address, name), heater_pin
         self.run = store.read("run.json", {})             # the time limit in force: ends, minutes, at, from
@@ -316,6 +319,11 @@ class Heater:
             await b.order(br.LEND, bytes(2))
         if not self.acting.locked():
             await self.same_limit()
+        if b.state.get("screen"):
+            w, now = self.weather(), self.clock()
+            if self.panel_told[:2] != (b.start, w) or now - self.panel_told[2] > 60:
+                await b.order(br.INFO, panel.message(w))
+                self.panel_told = (b.start, w, now)
         if self.char:
             if await self.ask():
                 self.note = ""
@@ -341,6 +349,10 @@ class Heater:
     async def same_limit(self):
         """The box and the bridge keep the same time limit, so either can switch the heater off without the other."""
         b, s = self.bridge, self.bridge.state
+        if s.get("screen") and self.run and not self.run.get("stop") and abs(s["left"] - self.time_left()) > 20:
+            await b.order(br.STATUS, b"\0")       # the time may just have been changed at the panel, and then that one counts
+            self.from_bridge()
+            s = b.state
         if self.run.get("stop") or self.overdue():
             if not s["off_wanted"] and self.off_seen < 3:
                 await b.order(br.OFF)
@@ -380,6 +392,8 @@ class Heater:
         s = self.bridge.state
         if not s:
             return
+        if s["screen"] and [self.bridge.start.hex(), s["acts"]] != self.set.get("panel"):
+            self.from_panel(s)
         self.signal, self.signal_live = (s["signal"] or None, True) if s["link"] == "connected" else (self.signal, False)
         if s["seq"] != self.bridge_seq and s["frame"] and s["age"] < FRESH and s["address"] == (self.set.get("heater") or {}).get("address", "").upper():
             self.got(s["frame"])
@@ -392,6 +406,32 @@ class Heater:
         if self.bridge_version and s["version"] != self.bridge_version:
             self.event(f"The bridge now runs version {s['version']}")
         self.bridge_version = s["version"]
+
+    def from_panel(self, s: dict):
+        """Somebody used the touch panel at the heater. The bridge has done it already, so this box takes over how things are now."""
+        self.set["panel"] = [self.bridge.start.hex(), s["acts"]]
+        self.save()
+        if not s["acts"]:
+            return                                # it started again, and nobody has touched it since
+        now, act = time.time(), s["act"]
+        at = now - s["act_age"]
+        if s["off_wanted"]:
+            self.set_run({"ends": at, "minutes": 0, "at": at, "from": "", "away": False, "stop": True})
+        elif s["timed"]:
+            old = self.run if act != br.ON and not self.run.get("stop") else {}
+            self.set_run({"ends": now + s["left"], "minutes": max(1, round((s["left"] + s["act_age"]) / 60)), "at": old.get("at", at), "from": old.get("from", ""), "away": old.get("away", False)})
+        else:
+            self.set_run({})
+        self.limit_gone = False                   # it comes from there, so there's nothing to tell the bridge
+        if act in (br.ON, br.OFF):
+            self.panel_at = self.clock()
+        if act == br.ON:
+            self.last_start = {"at": at, "from": "", "away": False}
+            store.write("last-start.json", self.last_start)
+        minutes = self.run.get("minutes")
+        long = f" for {self.span(minutes)}" if minutes else ""
+        self.event({br.ON: f"Switched on at the panel{long}", br.OFF: "Switched off at the panel", br.LIMIT: f"The time was changed at the panel: it runs{long} from now",
+                    }.get(act, "The heat was changed at the panel"))
 
     async def bridge_update(self):
         new, s = br.newest(), self.bridge.state
@@ -414,7 +454,7 @@ class Heater:
             return None
         s, new = self.bridge.state, br.newest()
         return {"answers": self.bridge.answers, "version": s.get("version", ""), "newer": new["version"] if self.newer(new, s) else "",
-                "wifi": s.get("wifi") or None, "update": {1: "loading", 2: "failed", 3: "starting"}.get(s.get("update"), ""), "percent": s.get("percent", 0)}
+                "wifi": s.get("wifi") or None, "screen": bool(s.get("screen")), "update": {1: "loading", 2: "failed", 3: "starting"}.get(s.get("update"), ""), "percent": s.get("percent", 0)}
 
     async def nap(self, s: float):
         try:
@@ -437,9 +477,10 @@ class Heater:
         self.answer.set()
         if before and s["fault"] and before["fault"] != s["fault"]:
             self.event(f"The heater reports {p.fault_text(s)}", "bad")
-        if before and before["on"] and not s["on"] and not self.acting.locked():
+        quiet = self.acting.locked() or self.clock() - self.panel_at < 60        # it is in the list already
+        if before and before["on"] and not s["on"] and not quiet:
             self.event("The heater switched off", "ok")
-        if before and not before["on"] and s["on"] and not self.acting.locked():
+        if before and not before["on"] and s["on"] and not quiet:
             self.event("The heater was switched on at the heater or its remote")
         self.off_seen = 0 if p.burning(s) else self.off_seen + 1
         low, words = p.supply(s)
@@ -673,6 +714,11 @@ class Heater:
             now = time.time()
             self.set_run({"ends": now + minutes * 60, "minutes": minutes, "at": now, "from": who, "away": away} if minutes else {})
             self.event(f"Switches off in {self.span(minutes)}" if minutes else "The time limit was taken off")
+            if self.on_bridge:
+                try:
+                    await self.same_limit()           # at once, so the panel shows it and nobody there changes the old time
+                except bluez.BtError:                 # it's kept here, and the bridge gets it when it answers again
+                    pass
             return f"The heater switches off in {self.span(minutes)}." if minutes else "The heater stays on until someone switches it off."
 
     @staticmethod
@@ -744,7 +790,7 @@ class Heater:
             "last_start": self.last_start if s and s["on"] and self.last_start else None,
             "lent_for": max(0, round(self.lent_until - now)) if self.lent_until > now else 0,
             "bluetooth": {
-                "adapter": bluez.label(a) if a else "", "problem": self.adapter_problem, "auto": bool(self.set.get("adapter", {}).get("auto", True)),
+                "adapter": bluez.label(self.bridge.as_adapter() if a.get("bridge") else a) if a else "", "problem": self.adapter_problem, "auto": bool(self.set.get("adapter", {}).get("auto", True)),
                 "signal": self.signal, "signal_live": self.signal_live,
                 "answered": round(100 * sum(answered) / len(answered)) if answered else None, "asked": len(answered),
                 "choices": [{"id": x["address"], "name": bluez.label(x), "in_use": bool(a and x["path"] == a["path"]), "links": x["links"]}

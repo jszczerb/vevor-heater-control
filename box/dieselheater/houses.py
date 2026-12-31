@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.request
 
-from . import APP_ID, store
+from . import APP_ID, panel, store
 
 log = logging.getLogger(__name__)
 HUB = os.environ.get("HEATER_HUB", "http://127.0.0.1:8400")
@@ -44,6 +44,7 @@ class Houses:
         self.live: dict[str, float] = {}
         self.locks: dict[str, threading.Lock] = {}
         self.lock = threading.Lock()
+        self.weather: dict | None = None         # here, from this box's hub
 
     @property
     def hub(self) -> bool:
@@ -57,10 +58,19 @@ class Houses:
         if here != was:
             store.write("here.json", {"house": here})
 
+    def look_outside(self) -> None:
+        """The hub already has this house's weather for its own page."""
+        got = next((h for h in ask(f"{HUB}/api/state", timeout=5).get("houses", []) if isinstance(h, dict) and h.get("here")), {})
+        self.weather = panel.tidy((got.get("state") or {}).get("weather"))
+
     def run(self) -> None:
+        looked = -1e9
         while True:
             try:
                 self.look()
+                if time.monotonic() - looked > 240:
+                    looked = time.monotonic()
+                    self.look_outside()
                 for r in self.rows:
                     if not r.get("here"):
                         self.status(r["id"], 25)

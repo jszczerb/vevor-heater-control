@@ -46,6 +46,7 @@ async def run() -> None:
     for s in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(s, stop.set)
     heater, houses = Heater(Bluez(loop), port=port()), Houses()
+    heater.weather = lambda: houses.weather
     server = make_server(port(), heater, houses, loop)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=houses.run, daemon=True).start()

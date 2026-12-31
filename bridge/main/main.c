@@ -1,4 +1,5 @@
-// Heater bridge: Bluetooth to the heater on one side, the home's Wi-Fi to the box on the other.
+// Heater bridge: Bluetooth to the heater on one side, the home's Wi-Fi to the box on the other. On a board with a touch
+// screen it's a panel for the heater too. It's one program for both kinds of board; it finds out where it runs.
 //
 // It answers only messages that carry the right signature (HMAC-SHA256 with the key put on it over USB), and stays
 // silent for everything else. Each start of the bridge has its own number, and orders count up, so an old message
@@ -8,6 +9,8 @@
 #include "config.h"
 #include "core.h"
 #include "link.h"
+#include "panel.h"
+#include "screen.h"
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -58,6 +61,9 @@ static bool signed_right(const uint8_t *d, size_t len) {
     return !diff;
 }
 
+static struct { volatile uint8_t state, percent; uint32_t size, ip; uint16_t port; uint8_t sha[32]; } up;     // a new program on its way
+enum { UP_NONE, UP_LOADING, UP_FAILED, UP_READY };
+
 // --- what's kept over a restart ---------------------------------------------------------------------
 static nvs_handle_t kept;
 static void save(const saved_t *s) {
@@ -66,9 +72,47 @@ static void save(const saved_t *s) {
     if (e) ESP_LOGE(TAG, "couldn't keep the settings: %s", esp_err_to_name(e));
 }
 
+// --- the touch screen, when there is one ------------------------------------------------------------------
+static panel_t panel;
+static struct __attribute__((packed)) { uint8_t version; prefs_t p; uint8_t screen; } look = {.version = 1};
+static uint32_t shown[BANDS];
+static int lit = -1;
+
+static void keep_look(const prefs_t *p) {
+    if (p->turned != look.p.turned) screen_turn(p->turned), memset(shown, 0, sizeof shown);
+    look.p = *p;
+    if (nvs_set_blob(kept, "look", &look, sizeof look) || nvs_commit(kept)) ESP_LOGE(TAG, "couldn't keep how the screen looks");
+}
+
+static void find_screen(void) {
+    size_t n = sizeof look;
+    if (nvs_get_blob(kept, "look", &look, &n) || n != sizeof look || look.version != 1) memset(&look, 0, sizeof look), look.version = 1;
+    core.screen = screen_start(look.p.turned == 1, look.screen == 1);
+    if (core.screen && !look.screen) look.screen = 1, keep_look(&look.p);
+}
+
+static void show(uint64_t now) {
+    static picture_t o;
+    static uint64_t at;
+    if (!core.screen || now - at < 50) return;
+    at = now;
+    facts_t f = {.set_up = setup.version, .wifi = network_up(), .wifi_rssi = network_rssi(), .updating = up.state == UP_LOADING || up.state == UP_READY, .percent = up.percent};
+    strlcpy(f.version, esp_app_get_description()->version, sizeof f.version);
+    panel_draw(&panel, &f, &o, now);
+    for (int i = 0; i < BANDS; i++) {
+        uint32_t m = gfx_mark(&o, i);
+        if (m == shown[i]) continue;
+        uint16_t *px = screen_band();
+        if (!px) return;
+        gfx_paint(&o, i, BACK, px);
+        screen_send(i);
+        shown[i] = m;
+    }
+    int l = panel_light(&panel, now);
+    if (l != lit) screen_light(l), lit = l;
+}
+
 // --- a new program, fetched from the box that ordered it ---------------------------------------------
-enum { UP_NONE, UP_LOADING, UP_FAILED, UP_READY };
-static struct { volatile uint8_t state, percent; uint32_t size, ip; uint16_t port; uint8_t sha[32]; } up;
 
 static bool fetch(void) {
     const esp_partition_t *to = esp_ota_get_next_update_partition(NULL);
@@ -204,6 +248,7 @@ static void handle(uint8_t *d, int n, const struct sockaddr_in *from, uint64_t n
         }
         return answer(from, op, id, r, 0);
     }
+    if (op == OP_INFO) return answer(from, op, id, core.screen && panel_info(&panel, in, len, now) ? DONE : BAD, status(out, now));
     if (up.state == UP_READY && op == OP_ON) return answer(from, op, id, RUNNING, 0);
     uint32_t seq = core.frame_seq;
     uint8_t r = core_order(&core, op, in, len, now);
@@ -224,6 +269,7 @@ static void led(uint64_t now) {
     bool lit = !setup.version ? t % 250 < 125 : !network_up() ? t % 1000 < 500 : core.link == LINK_CONNECTED ? true : t < 100;
     gpio_set_level(LED, !lit);
 }
+static void face(uint64_t now) { if (core.screen) show(now); else led(now); }
 
 static bool read_setup(void) {
     const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "setup");
@@ -232,22 +278,27 @@ static bool read_setup(void) {
 }
 
 void app_main(void) {
-    gpio_config_t g = {.pin_bit_mask = 1ULL << LED, .mode = GPIO_MODE_OUTPUT};
-    gpio_config(&g);
     ESP_LOGI(TAG, "Heater bridge %s", esp_app_get_description()->version);
-    if (!read_setup()) {
-        memset(&setup, 0, sizeof setup);
-        ESP_LOGE(TAG, "not set up yet");
-        for (;;) led(now_ms()), vTaskDelay(5);
-    }
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) nvs_flash_erase(), e = nvs_flash_init();
     ESP_ERROR_CHECK(e);
     ESP_ERROR_CHECK(nvs_open("bridge", NVS_READWRITE, &kept));
+    bool ready = read_setup();
+    if (!ready) memset(&setup, 0, sizeof setup);
     static saved_t s;
     size_t len = sizeof s;
     bool had = !nvs_get_blob(kept, "core", &s, &len) && len == sizeof s;
     core_init(&core, had ? &s : NULL, (core_calls_t){.heater_write = link_write, .save = save}, now_ms());
+    find_screen();
+    panel_init(&panel, &core, &look.p, keep_look);
+    if (!core.screen) {                                 // on the other board that pin belongs to something else
+        gpio_config_t g = {.pin_bit_mask = 1ULL << LED, .mode = GPIO_MODE_OUTPUT};
+        gpio_config(&g);
+    }
+    if (!ready) {
+        ESP_LOGE(TAG, "not set up yet");
+        for (;;) face(now_ms()), vTaskDelay(5);
+    }
 
     esp_ota_img_states_t st;
     on_trial = !esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) && st == ESP_OTA_IMG_PENDING_VERIFY;
@@ -291,7 +342,12 @@ void app_main(void) {
             waiting.on = false;
             answer(&waiting.to, waiting.head[4], waiting.head + 5, DONE, status(last.d + HEAD_OUT, now));
         }
-        if (now - ticked >= 200) ticked = now, core_tick(&core, now), led(now);
+        if (now - ticked >= 200) ticked = now, core_tick(&core, now);
+        if (core.screen) {
+            int x = 0, y = 0, n = screen_finger(&x, &y);
+            panel_touch(&panel, n, x, y, now);
+        }
+        face(now);
 
         if (network_up()) net_at = now;
         if (up.state == UP_READY && core_may_restart(&core, now)) {
