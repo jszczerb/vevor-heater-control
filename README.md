@@ -2,6 +2,8 @@
 
 A small web page that controls a Bluetooth diesel air heater (the common "AirHeaterBLE" controller board used in many VEVOR-style heaters) straight from your phone, without the maker's app.
 
+There's also a [box version](box/README.md) that looks after the heater from a small Ubuntu computer in the house. This page stays the backup, and needs nothing but a phone.
+
 ## Use it
 
 Open the page's GitHub Pages address on your phone:
@@ -15,7 +17,8 @@ Stand near the heater, close the maker's app, tap **Connect to heater** and pick
 
 - Turns the heater on and off (asks first before turning on)
 - Switches between heat level (1 to 10) and target room temperature (8 to 36 °C / 46 to 97 °F)
-- Shows room temperature, chamber temperature, supply voltage and fault codes
+- Shows room temperature, chamber temperature, supply voltage and fault codes, and warns when the battery is low
+- Remembers the heater's Bluetooth name and logs its replies, under Settings and details
 
 ## What it never does
 
@@ -23,6 +26,6 @@ It only sends four commands: read status, set mode, on/off, and set level or tem
 
 ## How it talks to the heater
 
-BLE service `FFE0`, characteristic `FFE1`. Commands are 8 bytes: `AA 55`, PIN / 100, PIN % 100, command, argument (2 bytes, little-endian), checksum (sum of bytes 2 to 6). Status replies come as plain AA55/AA66 frames or 48-byte frames XOR-scrambled with the key "password"; `protocol.js` handles both. Heaters using the Hcalory format (services `FFF0` or `BD39`) are recognised but not supported yet.
+BLE service `FFE0`, characteristic `FFE1`. Commands are 8 bytes: `AA 55`, PIN / 100, PIN % 100, command, argument (2 bytes, little-endian), checksum (sum of bytes 2 to 6). Status replies come as plain AA55/AA66 frames or 48-byte frames XOR-scrambled with the key "password"; `protocol.js` handles both. Tried on a real VEVOR 12 V 8 kW all-in-one on December 31, 2026: it sends the scrambled AA66 format, with the default PIN. Heaters using the Hcalory format (services `FFF0` or `BD39`) are recognised but not supported yet.
 
 The byte layouts follow the open-source work in [diesel-heater-ble](https://github.com/Spettacolo83/diesel-heater-ble) and [vevor-heater-ble](https://pypi.org/project/vevor-heater-ble/). Not affiliated with VEVOR. Use at your own risk.

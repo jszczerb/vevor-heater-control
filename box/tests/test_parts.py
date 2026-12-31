@@ -1,0 +1,97 @@
+"""The heater's language, choosing an adapter, and the odd bits that don't need the whole program."""
+
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from dieselheater import bluez, protocol as p  # noqa: E402
+from dieselheater.web import from_away  # noqa: E402
+
+DONGLE = {"address": "D1", "usb": "2357:0604", "external": True, "product": "TP-Link UB500", "hci": "hci1", "path": "/1"}
+CARD = {"address": "C1", "usb": "0bda:c821", "external": None, "product": "Realtek Bluetooth Radio", "hci": "hci0", "path": "/0"}
+
+
+class Language(unittest.TestCase):
+    def test_commands(self):
+        self.assertEqual(p.status(1234).hex(), "aa550c220100002f")
+        self.assertEqual(p.power(True, 1234).hex(), "aa550c2203010032")
+        self.assertEqual(p.power(False, 1234).hex(), "aa550c2203000031")
+        self.assertEqual(p.level(99, 1234)[5], 10)
+        self.assertEqual(p.level(9, 1234, 5)[5], 5)
+        self.assertEqual(p.temperature(20, 0, fahrenheit=True)[5], 68)
+        self.assertEqual(p.temperature(80, 0)[5], 36)
+
+    def test_nothing_else_can_be_sent(self):
+        for cmd in (0, *range(5, 256)):
+            with self.assertRaises(ValueError):
+                p.command(cmd, 0, 1234)
+        with self.assertRaises(ValueError):
+            p.mode(3, 1234)
+
+    def test_broken_messages(self):
+        for raw in (b"", b"\xaa", b"\xaa\x55\x00", bytes(48), b"\xab\xba" + bytes(20), b"\xff" * 48, b"\xff" * 20):
+            self.assertIsNone(p.parse(raw))
+
+    def test_faults_differ_by_format(self):
+        self.assertIn("out of fuel", p.fault_text({"format": "AA55", "fault": 2}))
+        self.assertIn("out of fuel", p.fault_text({"format": "AA66 scrambled", "fault": 8}))
+        self.assertEqual(p.fault_text({"format": "AA66", "fault": 77}), "fault code 77")
+        self.assertEqual(p.fault_text({"format": "AA55", "fault": 0}), "")
+
+    def test_supply(self):
+        for step, volts, level in ((0, 12.9, ""), (0, 12.0, "warn"), (2, 11.3, ""), (2, 10.0, "warn"), (2, 9.9, "bad"), (3, 11.9, ""), (3, 11.1, "warn"),
+                                   (3, 10.5, "bad"), (4, 10.5, "bad"), (0, 24.1, "warn"), (3, 25.0, "")):
+            self.assertEqual(p.supply({"volts": volts, "step": step, "on": step in (1, 2, 3)})[0], level, (step, volts))
+
+    def test_names(self):
+        self.assertTrue(p.looks_like_heater("BYD-A1B2C3", []))
+        self.assertTrue(p.looks_like_heater("", [p.SERVICE]))
+        self.assertFalse(p.looks_like_heater("Some speaker", ["0000febe-0000-1000-8000-00805f9b34fb"]))
+        self.assertEqual(p.family(["0000a201-0000-1000-8000-00805f9b34fb"]), "Tuya")
+
+
+class Choosing(unittest.TestCase):
+    def pick(self, adapters, want=None):
+        a, problem = bluez.choose(adapters, want or {})
+        return a and a["address"], problem
+
+    def test_first_time(self):
+        self.assertEqual(self.pick([CARD, DONGLE])[0], "D1")
+        self.assertEqual(self.pick([CARD])[0], "C1")
+        self.assertIsNone(self.pick([])[0])
+
+    def test_kept(self):
+        auto = {"auto": True, "address": "D1", "usb": "2357:0604", "external": True, "name": "TP-Link UB500 (plugged in)"}
+        self.assertEqual(self.pick([CARD, DONGLE], auto)[0], "D1")
+        self.assertEqual(self.pick([CARD], auto), (None, "TP-Link UB500 (plugged in) isn't plugged in, or Ubuntu doesn't see it."))
+        self.assertEqual(self.pick([CARD, {**DONGLE, "address": "D2"}], auto)[0], "D2", "the same model, replaced")
+        mine = {"auto": False, "address": "C1", "usb": "0bda:c821", "external": False, "name": "x"}
+        self.assertEqual(self.pick([CARD, DONGLE], mine)[0], "C1")
+        self.assertIsNone(self.pick([DONGLE], mine)[0])
+        was_built_in = {"auto": True, "address": "C1", "usb": "0bda:c821", "external": False, "name": "x"}
+        self.assertEqual(self.pick([CARD, DONGLE], was_built_in)[0], "D1", "a dongle added later")
+
+
+class Signal(unittest.TestCase):
+    def test_question_and_answer(self):
+        q = bluez.SignalMeter.question(1, "01:02:03:04:05:06", "public")
+        self.assertEqual(q.hex(), "310001000700" + "060504030201" + "01")
+        head = struct.pack("<HHHHB", 1, 1, 13, 0x0031, 0)
+        self.assertEqual(bluez.SignalMeter.answer(head + bytes(7) + struct.pack("bbb", -71, 4, 8)), -71)
+        self.assertEqual(bluez.SignalMeter.answer(head + bytes(7) + struct.pack("bbb", 127, 4, 8)), 0)
+        self.assertEqual(bluez.SignalMeter.answer(struct.pack("<HHHHB", 2, 1, 3, 0x0031, 2)), 0)
+        self.assertIsNone(bluez.SignalMeter.answer(struct.pack("<HHHHB", 0x12, 1, 3, 0x0005, 2)))
+
+
+class Away(unittest.TestCase):
+    def test_who_may_be_somewhere_else(self):
+        for ip, away in (("192.168.1.20", False), ("127.0.0.1", False), ("10.1.2.3", False), ("::1", False), ("fe80::1%eth0", False), ("::ffff:192.168.1.9", False),
+                         ("100.101.2.3", True), ("fd7a:115c:a1e0::5", True), ("8.8.8.8", True), ("nonsense", True)):
+            self.assertEqual(from_away(ip, {}), away, ip)
+        self.assertTrue(from_away("127.0.0.1", {"Tailscale-User-Login": "x"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

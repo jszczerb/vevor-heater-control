@@ -1,0 +1,152 @@
+"""The page and its small API. Looking is open on the home network; every button needs the App Hub's PIN."""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import ipaddress
+import json
+import logging
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from . import APP_ID, NAME, __version__
+from .bluez import BtError
+from .heater import No
+
+log = logging.getLogger(__name__)
+STATIC = Path(__file__).with_name("static")
+TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+PASSED_ON = ("X-Forwarded-For", "Forwarded", "Tailscale-User-Login")
+
+
+def from_away(ip: str, headers) -> bool:
+    """Could this person be somewhere else? On the house's own network: no. Over Tailscale, or passed on: yes."""
+    if any(headers.get(h) for h in PASSED_ON):
+        return True
+    try:
+        a = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return True
+    a = getattr(a, "ipv4_mapped", None) or a
+    return any(a in n for n in TAILNET if a.version == n.version) or not (a.is_private or a.is_loopback or a.is_link_local)
+
+
+def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+    def in_loop(co, timeout=55):
+        return asyncio.run_coroutine_threadsafe(co, loop).result(timeout)
+
+    async def now(what):
+        return what()
+
+    def mine(away: bool) -> dict:
+        return {"app": APP_ID, "version": __version__, "time": time.time(), "heater": in_loop(now(heater.status), 10), "here": True, "live": True,
+                "house": houses.here, "house_name": houses.name(houses.here), "hub": houses.hub, "away": away}
+
+    def do(order: dict, away: bool) -> dict:
+        house = str(order.pop("house", "") or "")
+        if house and house != houses.here:
+            return houses.pass_on(house, order)
+        who = str(order.get("from_house") or "")[:40]
+        away = away or bool(who)
+        what = order.get("do")
+        if what not in ("on", "off", "target", "limit", "look", "take", "forget", "adapter", "lend", "heater_pin"):
+            return {"ok": False, "text": "Not a button this app has."}
+        if what != "look":
+            wrong = houses.check_pin(order.get("pin"))
+            if wrong:
+                return {"ok": False, "text": wrong, "pin": True}
+        if what == "on" and order.get("checked") is not True:
+            return {"ok": False, "text": "Answer the question about the exhaust and the alarm first."}
+        minutes = order.get("minutes", 0)
+        if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 0:
+            return {"ok": False, "text": "Pick one of the times."}
+        value = order.get("value")
+        if what == "target" and (isinstance(value, bool) or not isinstance(value, (int, float)) or not -100 < value < 300):
+            return {"ok": False, "text": "That isn't a level or a temperature."}
+        go = {"on": lambda: heater.on(away, minutes, who), "off": lambda: heater.off(away, who),
+              "target": lambda: heater.target(str(order.get("kind")), value), "limit": lambda: heater.limit(minutes, away, who),
+              "look": heater.look, "take": lambda: heater.take(str(order.get("id"))), "forget": heater.forget,
+              "adapter": lambda: heater.use_adapter(str(order.get("id") or "")), "lend": lambda: heater.lend(10 if order.get("yes") is True else 0),
+              "heater_pin": lambda: heater.heater_pin(str(order.get("value") or ""))}[what]
+        try:
+            return {"ok": True, "text": in_loop(go()) or "Done."}
+        except No as e:
+            return {"ok": False, "text": str(e)}
+        except (BtError, TimeoutError, asyncio.TimeoutError, concurrent.futures.TimeoutError) as e:
+            log.info("%s failed: %s", what, e)
+            return {"ok": False, "text": "Bluetooth didn't get through. Check the readings before trying again."}
+        except Exception:
+            log.exception("%s failed", what)
+            return {"ok": False, "text": "Something went wrong. Check the readings before trying again."}
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version, server_version, sys_version, timeout = "HTTP/1.1", "DieselHeater", "", 65
+
+        def log_message(self, *_):
+            pass
+
+        def send(self, code: int, body, kind: str = "application/json") -> None:
+            data = body if isinstance(body, bytes) else json.dumps(body, separators=(",", ":")).encode()
+            self.send_response(code)
+            for k, v in (("Content-Type", kind), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                         ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+                         ("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'")):
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            away = from_away(self.client_address[0], self.headers)
+            try:
+                if url.path == "/":
+                    return self.send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+                if url.path == "/icon.svg":
+                    return self.send(200, (STATIC / "icon.svg").read_bytes(), "image/svg+xml")
+                if url.path == "/health":
+                    level, text = in_loop(now(heater.health), 5)
+                    return self.send(200, {"app": APP_ID, "name": NAME, "version": __version__, "ok": True, "level": level, "text": text})
+                if url.path == "/api/status":
+                    house = parse_qs(url.query).get("house", [""])[0]
+                    me = mine(away)
+                    st = me if not house or house == houses.here else houses.status(house)
+                    if st is None:
+                        st = {"app": APP_ID, "house": house, "house_name": houses.name(house), "here": False, "live": False, "heard": None, "heater": None}
+                    elif st is not me:
+                        st["away"] = True
+                    return self.send(200, {**st, "houses": houses.list(me["heater"]["has_heater"]), "hub": houses.hub})
+                if url.path == "/api/check" and self.client_address[0] in ("127.0.0.1", "::1"):
+                    return self.send(200, {**mine(False), "frame": heater.frame.hex(" "), "bluetooth_up": heater.bt.up})
+            except Exception:
+                log.exception("a page failed")
+                return self.send(500, {"ok": False, "text": "Something went wrong."})
+            self.send(404, {"ok": False, "text": "Not found"})
+
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            self.close_connection = True
+            # Another website open in the same browser can't send this header here without being asked, and the answer is never yes.
+            if self.headers.get("X-Diesel-Heater") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self.send(403, {"ok": False, "text": "Use the app's own page."})
+            try:
+                order = json.loads(self.rfile.read(max(0, min(4000, int(self.headers.get("Content-Length") or 0)))))
+                if not isinstance(order, dict):
+                    raise ValueError
+            except ValueError:
+                return self.send(400, {"ok": False, "text": "That wasn't understood."})
+            if urlsplit(self.path).path != "/api/do":
+                return self.send(404, {"ok": False, "text": "Not found"})
+            self.send(200, do(order, from_away(self.client_address[0], self.headers)))
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):
+            log.debug("a viewer dropped off", exc_info=True)
+
+    return Server((host, port), Handler)

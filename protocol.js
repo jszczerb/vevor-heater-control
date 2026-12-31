@@ -24,13 +24,28 @@ export const STEP_NAMES = {
   4: "Cooling down", 6: "Fan only",
 };
 export const MODE_NAMES = { 0: "Manual", 1: "Level", 2: "Temperature", 3: "Fan only", 4: "Max heat" };
+// The two status formats number their faults differently.
 export const ERROR_NAMES = {
-  0: "No fault", 1: "E1 Startup failure", 2: "E2 Lack of fuel",
-  3: "E3 Supply voltage out of range", 4: "E4 Outlet sensor fault",
-  5: "E5 Inlet sensor fault", 6: "E6 Fuel pump fault", 7: "E7 Fan fault",
-  8: "E8 Ignition unit fault", 9: "E9 Overheating",
-  10: "E10 Overheat sensor fault", 11: "CO warning", 50: "Low battery",
+  AA55: { 1: "E1 Startup failure", 2: "E2 Lack of fuel", 3: "E3 Supply voltage out of range", 4: "E4 Outlet sensor fault",
+    5: "E5 Inlet sensor fault", 6: "E6 Fuel pump fault", 7: "E7 Fan fault", 8: "E8 Ignition unit fault", 9: "E9 Overheating",
+    10: "E10 Overheat sensor fault", 11: "E11 CO warning", 50: "Low battery" },
+  AA66: { 1: "E1 Supply voltage out of range", 2: "E2 Low battery", 3: "E3 Ignition unit fault", 4: "E4 Fuel pump fault",
+    5: "E5 Overheating", 6: "E6 Fan fault", 7: "E7 Air inlet sensor fault", 8: "E8 Lack of fuel or flame out",
+    9: "E9 Overheat sensor fault", 10: "E10 Startup failed twice", 11: "E11 CO warning" },
 };
+export const errorName = (format, code) => ERROR_NAMES[format.slice(0, 4)][code] || "Error code " + code;
+
+// Supply voltage: null when fine, else { level, text, note }. Lighting pulls 10 A or more, so it has its own limits.
+// Same limits as the box version (24 V heaters: doubled).
+export function supplyWarning(s) {
+  const v = s.voltage > 17 ? s.voltage / 2 : s.voltage, now = s.voltage.toFixed(1) + " V", lighting = [1, 2].includes(s.step);
+  if (s.on || [1, 2, 3, 4].includes(s.step)) {
+    const [low, veryLow] = lighting ? [10.5, 10.0] : [11.5, 10.8];
+    if (v < veryLow) return { level: "bad", text: "Battery down to " + now, note: "The heater can cut out, and if the power goes while it's hot, its fan can't cool it. Turn it off soon and leave the battery connected until the fan stops." };
+    if (v < low) return { level: "warn", text: "Battery low: " + now, note: lighting ? "It dips while the heater lights. It should come back up once it burns." : "Charge the battery fully before the next start." };
+  } else if (v < 12.2) return { level: "warn", text: "Battery low: " + now, note: "A start pulls it down further. Charge it first, or use a stronger supply." };
+  return null;
+}
 
 export function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, Math.round(v))); }
 
@@ -87,7 +102,7 @@ export function parseStatus(raw) {
   s.mode = d[8];
   if (!encrypted) {
     if (d.length < (v66 ? 18 : 17)) return null;
-    s.error = v66 ? d[17] & 0x3f : d[4];
+    s.error = v66 ? d[17] : d[4];
     if (s.mode === MODE.LEVEL) s.level = d[9];
     else if (s.mode === MODE.TEMPERATURE) { s.setTempC = d[9]; s.level = d[10] + 1; }
     else if (s.mode === 0) s.level = d[10] + 1;
@@ -96,8 +111,8 @@ export function parseStatus(raw) {
     s.roomTempC = s16(d[16] * 256 + d[15]);
     s.tempUnit = 0;
   } else {
-    s.error = v66 ? d[35] & 0x3f : d[4];
-    s.tempUnit = v66 && d[27] === 1 ? 1 : 0;
+    s.error = v66 ? d[35] : d[4];
+    s.tempUnit = (d[27] & 0x0f) === 1 ? 1 : 0;
     s.level = d[10];
     s.setTempC = s.tempUnit === 1 ? fToC(d[9]) : d[9];
     s.voltage = (d[11] * 256 + d[12]) / 10;

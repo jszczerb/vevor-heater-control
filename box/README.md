@@ -1,0 +1,61 @@
+# Diesel Heater, the box version
+
+Looks after a Bluetooth diesel heater (the common "AirHeaterBLE" board in many VEVOR-style heaters) from a small Ubuntu computer in the same house. Phones and computers on the home network open its page. The phone page in the folder above this one needs no computer and stays the backup.
+
+## Install
+
+    tar xzf diesel-heater-1.0.0.tar.gz
+    sudo bash diesel-heater-1.0.0/install.sh
+
+Ubuntu 22.04 or newer. It uses Ubuntu's own Bluetooth and Python packages, so on a normal desktop install nothing is downloaded. The page is on port 8440 (`/etc/default/diesel-heater`).
+
+Then open the page, press **Look for the heater** and pick yours. The app never picks one by itself, because a neighbor may have the same heater with the same PIN.
+
+`diesel-heater check` prints how the adapter, the connection and the last message are, with no addresses or PINs.
+
+## Which Bluetooth adapter
+
+- Adapters are told apart by their own address and by the USB maker and model behind them. Linux's `hci0` and `hci1` can swap at a restart, so they're never used to choose.
+- With no choice made, an adapter that's plugged in goes before one that's built in. One plugged in later takes over.
+- Once a plugged-in adapter has been used, the built-in one never quietly takes its place. If it's missing, the page says so and offers the others.
+- The page shows the adapter in use, the heater's signal and how many questions the heater answered in the last 10 minutes. Two adapters measure signal differently, so the answers say more.
+- It only connects to the heater, only listens while it looks for it, and never resets an adapter. Another program can use the same adapter or a different one.
+
+## What it does
+
+- On, off, level (1 to 10) or target temperature, room and heater temperature, battery voltage, faults.
+- Switching off by itself after a chosen time. The time is written to disk before the start is sent, survives a restart of the box or the program, and Off is repeated until the heater itself says it's off.
+- Off pressed while the connection is gone is remembered and sent as soon as it's back.
+- Warns when the battery is low: at rest, while lighting and while running, each with its own limits. A start from away is refused below 12.2 V.
+- "Let go" frees the heater for a phone for 10 minutes. The heater takes one connection at a time.
+
+## What it never does
+
+It can only build four commands: read status, set mode, on/off, and set level or temperature. Fuel pump, altitude, calibration and timer settings are never touched, and the heater's own safety shutdowns stay in charge. Heaters of other families are recognised and left alone: some of them switch on and off with the same command, so guessing would be dangerous.
+
+**Its limit:** if the box loses power or Bluetooth, the heater keeps running until someone stops it. Keep the exhaust outside and a carbon monoxide alarm working.
+
+## Buttons, and other houses
+
+Looking needs nothing. Every button needs the PIN of the App Hub on the box where the heater is, and without a hub the buttons stay off. A start asks for the PIN every time, and asks about the exhaust and the alarm.
+
+With an App Hub that knows more houses, the page has a house picker. The box you opened asks the same app in the other house. From another house, or over Tailscale, a start also needs a reading from that moment, no fault, a battery of 12.2 V or more, no carbon monoxide reading of 30 ppm or more, and a time to run, at most 12 hours. The box where the heater is checks all of this itself. Everyone sees where the start came from.
+
+## For programs
+
+- `GET /health`: version, `level` (ok, warn, bad) and one sentence.
+- `GET /api/status`, `GET /api/status?house=ID`: everything on the page.
+- `POST /api/do` with `X-Diesel-Heater: 1` and JSON: `do` is `on`, `off`, `target`, `limit`, `look`, `take`, `forget`, `adapter`, `lend` or `heater_pin`.
+
+## Parts
+
+| File | What |
+|---|---|
+| `dieselheater/protocol.py` | The heater's messages and the four commands |
+| `dieselheater/bluez.py` | Ubuntu's Bluetooth over D-Bus, choosing the adapter, signal strength |
+| `dieselheater/heater.py` | The connection, the rules for starting and stopping, the time limit |
+| `dieselheater/houses.py` | The other houses and the PIN, through the App Hub |
+| `dieselheater/web.py`, `static/index.html` | The page and its API |
+| `tests/` | `bash tests/run.sh` runs the whole program against a pretend BlueZ, adapters, heater and hub |
+
+Settings, the running time and recent events are in `/var/lib/diesel-heater`. Not affiliated with VEVOR. Use at your own risk.

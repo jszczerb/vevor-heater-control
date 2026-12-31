@@ -69,13 +69,19 @@
 
   <section id="connectCard" class="card">
     <button id="connectBtn" class="btn">Connect to heater</button>
-    <p class="note">Stand near the heater with it plugged in, then pick it from the list. Close the maker's app first, since the heater talks to one phone at a time.</p>
+    <p class="note">Stand near the heater with it plugged in, then pick it from the list. Close the maker's app first, since the heater talks to one device at a time. If a home box looks after it, press <b>Let go</b> in that app's settings first.</p>
   </section>
 
   <section id="errorCard" class="card error hidden">
     <span class="sub">Heater reports</span>
     <div class="big" id="errorText"></div>
     <p class="note">Check the heater and its manual. The heater's own safety shutdown handles faults; this page won't override it.</p>
+  </section>
+
+  <section id="supplyCard" class="card hidden">
+    <span class="sub">Supply</span>
+    <div class="big" id="supplyText" style="font-size:22px"></div>
+    <p class="note" id="supplyNote"></p>
   </section>
 
   <section class="card hero">
@@ -112,6 +118,7 @@
       <label>Heater PIN <input id="pin" inputmode="numeric" maxlength="4" value="1234"></label>
       <label>Show temperatures in <select id="unit"><option value="F">°F</option><option value="C">°C</option></select></label>
       <label>Ask before turning on <select id="confirmOn"><option value="1">Yes</option><option value="0">No</option></select></label>
+      <p class="note" id="nameNote">Bluetooth name: connect once and it shows here.</p>
       <p class="note" id="formatNote">Command format: not detected yet.</p>
       <button id="disconnectBtn" class="btn ghost hidden">Disconnect</button>
       <p class="note">Bluetooth log</p>
@@ -123,7 +130,7 @@
 </main>
 
 <script type="module">
-import { SERVICE_UUID, CHAR_UUID, OTHER_SERVICES, MODE, LIMITS, STEP_NAMES, ERROR_NAMES,
+import { SERVICE_UUID, CHAR_UUID, OTHER_SERVICES, MODE, LIMITS, STEP_NAMES, errorName, supplyWarning,
   commands, parseStatus, toHex, clamp } from "./protocol.js";
 
 const $ = (id) => document.getElementById(id);
@@ -141,8 +148,10 @@ let pendingTarget = null, sendTimer = null, queue = Promise.resolve();
 
 function log(msg) {
   const el = $("log");
-  el.textContent = (new Date().toLocaleTimeString() + "  " + msg + "\n" + el.textContent).slice(0, 6000);
+  el.textContent = (new Date().toLocaleTimeString() + "  " + msg + "\n" + el.textContent).slice(0, 14000);
 }
+function showName() { const n = store.get("name", ""); if (n) $("nameNote").textContent = "Bluetooth name: " + n + "."; }
+showName();
 function pin() { return Number(($("pin").value || "1234").replace(/\D/g, "")); }
 const showTemp = (c) => c === undefined || c === null ? "--" :
   ($("unit").value === "F" ? Math.round(c * 9 / 5 + 32) + "°F" : Math.round(c) + "°C");
@@ -166,6 +175,7 @@ function onNotify(ev) {
   const bytes = new Uint8Array(ev.target.value.buffer);
   const res = parseStatus(bytes);
   if (!res) { log("← (not recognised) " + toHex(bytes)); return; }
+  log("← reply  " + toHex(bytes));
   if (!state || state.format !== res.format) log("Detected format: " + res.format);
   state = { ...res.state, format: res.format };
   lastSeen = Date.now();
@@ -196,7 +206,8 @@ async function connect() {
     await chr.startNotifications();
     chr.addEventListener("characteristicvaluechanged", onNotify);
     setConn("Connected", "ok");
-    log("Connected to " + (device.name || "heater"));
+    store.set("name", device.name || "(no name)"); showName();
+    log("Connected to " + (device.name || "a heater with no name"));
     $("connectCard").classList.add("hidden");
     $("disconnectBtn").classList.remove("hidden");
     $("powerBtn").disabled = false;
@@ -231,7 +242,7 @@ $("powerBtn").onclick = async () => {
   if (state.on) { await send(commands.off(pin()), "turn off"); }
   else {
     if ($("confirmOn").value === "1" &&
-      !confirm("Turn the heater on?\n\nExhaust outside, fuel line connected, nothing blocking the vents, CO alarm nearby.")) return;
+      !confirm("Turn the heater on?\n\n" + (supplyWarning(state) ? supplyWarning(state).text + ". Lighting pulls it down further.\n\n" : "") + "Exhaust outside, fuel line connected, nothing blocking the vents, CO alarm nearby.")) return;
     await send(commands.on(pin()), "turn on");
   }
   send(commands.status(pin()), "status");
@@ -305,7 +316,13 @@ function render() {
     : (state.on ? (STEP_NAMES[state.step] || "Running") : (state.step === 4 ? "Cooling down" : "Off"));
   const err = state?.error;
   $("errorCard").classList.toggle("hidden", !err);
-  if (err) $("errorText").textContent = ERROR_NAMES[err] || ("Error code " + err);
+  if (err) $("errorText").textContent = errorName(state.format, err);
+  const low = state?.voltage ? supplyWarning(state) : null;
+  $("supplyCard").classList.toggle("hidden", !low);
+  if (low) {
+    $("supplyCard").style.borderColor = $("supplyText").style.color = low.level === "bad" ? "var(--bad)" : "var(--warn)";
+    $("supplyText").textContent = low.text; $("supplyNote").textContent = low.note;
+  }
 }
 render();
 </script>
