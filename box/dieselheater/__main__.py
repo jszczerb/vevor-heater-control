@@ -1,4 +1,4 @@
-"""diesel-heater run | check"""
+"""diesel-heater run | check | bridge"""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ async def run() -> None:
     loop, stop = asyncio.get_running_loop(), asyncio.Event()
     for s in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(s, stop.set)
-    heater, houses = Heater(Bluez(loop)), Houses()
+    heater, houses = Heater(Bluez(loop), port=port()), Houses()
     server = make_server(port(), heater, houses, loop)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=houses.run, daemon=True).start()
@@ -83,6 +83,9 @@ def check() -> int:
         print(f"  Adapter:            {c['name']}{'   <- in use' if c['in_use'] else ''}{'   connections: ' + str(c['links']) if c['links'] else ''}")
     if b["problem"]:
         print(f"  Adapter problem:    {b['problem']}")
+    if b["bridge"]:
+        w = b["bridge"]
+        print(f"  Wi-Fi bridge:       {'answers, version ' + w['version'] if w['answers'] else 'NOT answering'}{', Wi-Fi ' + str(w['wifi']) + ' dBm' if w['wifi'] else ''}{', update ' + w['update'] if w['update'] else ''}")
     print(f"  App Hub:            {'found' if d['hub'] else 'not found, so buttons are off'}")
     print(f"  Heater:             {'set up' if h['has_heater'] else 'none chosen yet'}, {h['stage']}{'. ' + h['note'] if h['note'] else ''}")
     if b["signal"]:
@@ -104,7 +107,11 @@ def main() -> int:
         return 0
     if what == "check":
         return check()
-    print("diesel-heater check    says how the box, the adapter and the heater are doing")
+    if what == "bridge":
+        from .bridge_setup import main as setup
+        return setup(port())
+    print("diesel-heater check          says how the box, the adapter and the heater are doing")
+    print("sudo diesel-heater bridge    sets up a Bluetooth to Wi-Fi bridge that's plugged in over USB")
     return 0 if what in ("help", "--help", "-h") else 2
 
 

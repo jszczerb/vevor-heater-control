@@ -1,0 +1,24 @@
+{
+ "version": "1.0.0",
+ "chip": "esp32s3",
+ "size": 888720,
+ "sha256": "e84b4fdbc10e8c01785841c45a222de53321d08ac0ba8591c8a700fa3b652784",
+ "files": {
+  "bootloader.bin": {
+   "at": 0,
+   "sha256": "0d55752ae9499f9935457de0630efdc4b6972e955d3f058355ad1ebfc5f5f1d2"
+  },
+  "partition-table.bin": {
+   "at": 32768,
+   "sha256": "becc2182e53098697cf8d04a1310fa95a75c4265ae351c901bda6b88295759f6"
+  },
+  "otadata.bin": {
+   "at": 61440,
+   "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+  },
+  "bridge.bin": {
+   "at": 131072,
+   "sha256": "e84b4fdbc10e8c01785841c45a222de53321d08ac0ba8591c8a700fa3b652784"
+  }
+ }
+}

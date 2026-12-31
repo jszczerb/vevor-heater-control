@@ -25,3 +25,5 @@ The byte layouts in `dieselheater/protocol.py` follow these open-source projects
   > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   > SOFTWARE.
+
+The bridge's program (`dieselheater/board/`, source in `../bridge`) is built with Espressif's ESP-IDF 5.4.1 (Apache 2.0) and holds parts of FreeRTOS (MIT), lwIP (BSD), Mbed TLS (Apache 2.0), Apache NimBLE (Apache 2.0), wpa_supplicant (BSD) and Espressif's own radio libraries.

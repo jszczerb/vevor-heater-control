@@ -1,3 +1,5 @@
 __pycache__/
+bridge/build-*/
+bridge/sdkconfig
 .ruff_cache/
 *.tar.gz

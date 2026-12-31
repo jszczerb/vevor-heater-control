@@ -13,7 +13,8 @@ import asyncio
 import logging
 import time
 
-from . import bluez, protocol as p, store
+from . import bluez, bridge as br, protocol as p, store
+from .bridge import Bridge
 
 log = logging.getLogger(__name__)
 FRESH = 60                    # a reading older than this is no basis for a start
@@ -28,8 +29,12 @@ class No(Exception):
 
 
 class Heater:
-    def __init__(self, bt):
-        self.bt = bt
+    def __init__(self, bt, bridge: Bridge | None = None, port: int = 8440):
+        self.bt, self.bridge, self.port = bt, bridge or Bridge(), port
+        self.limit_gone = False                           # the time limit was taken off here, and the bridge doesn't know yet
+        self.told: tuple = ()                             # which bridge, since which start, knows about which heater
+        self.bridge_seq = self.bridge_offs = self.bridge_version = None
+        self.bridge_free = False                          # it was told to leave the heater alone
         self.set = store.read("settings.json", {})        # adapter, heater (address, name), heater_pin
         self.run = store.read("run.json", {})             # the time limit in force: ends, minutes, at, from
         self.last_start = store.read("last-start.json", {})
@@ -58,7 +63,13 @@ class Heater:
         self.sending = asyncio.Lock()
         self.acting = asyncio.Lock()
         self.meter = bluez.SignalMeter()
+        if self.bridge.there and self.bridge.conf.pop("new", False):       # just set up over USB, and that was the choice to use it
+            store.write("bridge.json", self.bridge.conf)
+            self.set["adapter"] = self.chosen(self.bridge.as_adapter())
+            self.save()
+            self.event("The Wi-Fi bridge was set up")
         self.clock = asyncio.get_running_loop().time
+        self.born = self.clock()
 
     # --- small things ---------------------------------------------------------------------------
     def save(self):
@@ -114,19 +125,30 @@ class Heater:
             return "The heater didn't answer in time. Trying again."
         return "The connection didn't work this time. Trying again."
 
+    @staticmethod
+    def chosen(a: dict, auto: bool = False) -> dict:
+        return {"auto": auto, "address": a["address"], "usb": a["usb"], "external": bool(a["external"]), "name": bluez.label(a)}
+
+    def adapters(self) -> list[dict]:
+        return self.bt.adapters() + ([self.bridge.as_adapter()] if self.bridge.there else [])
+
+    @property
+    def on_bridge(self) -> bool:
+        return bool(self.adapter and self.adapter.get("bridge"))
+
     async def pick_adapter(self) -> bool:
-        if not self.bt.up:
+        if not self.bt.up and not (self.bridge.there and self.set.get("adapter", {}).get("address") == self.bridge.as_adapter()["address"]):
             if not await self.bt.until(lambda: self.bt.up, 5):
                 self.adapter, self.stage = None, "no_bluetooth"
                 self.adapter_problem = "Ubuntu's Bluetooth service isn't running."
                 return False
         want = self.set.get("adapter", {})
-        self.adapter, self.adapter_problem = bluez.choose(self.bt.adapters(), want)
+        self.adapter, self.adapter_problem = bluez.choose(self.adapters(), want)
         if not self.adapter:
             self.stage = "no_adapter"
             return False
         a = self.adapter
-        kept = {"auto": want.get("auto", True), "address": a["address"], "usb": a["usb"], "external": bool(a["external"]), "name": bluez.label(a)}
+        kept = self.chosen(a, want.get("auto", True))
         if kept != want:
             if want.get("address") != a["address"]:
                 self.event(f"Using the Bluetooth adapter {bluez.label(a)}")
@@ -144,6 +166,13 @@ class Heater:
         if not await self.pick_adapter():
             return
         path, me = self.adapter["path"], self.set.get("heater") or {}
+        if self.on_bridge:
+            return await self.bridge_link(me)
+        if self.bridge.there and not self.bridge_free:
+            try:                                          # the heater hides while the bridge is connected to it
+                self.bridge_free = await self.bridge.let_go() == br.OK
+            except bluez.BtError:
+                pass
         if not self.adapter["powered"]:
             await self.bt.power_on(path)
         if not me:
@@ -205,8 +234,8 @@ class Heater:
 
     def still(self, path: str) -> bool:
         """Is this adapter still the one to use? A better one may have been plugged in, or this one pulled out."""
-        now, _ = bluez.choose(self.bt.adapters(), self.set.get("adapter", {}))
-        return bool(self.bt.up and now and now["path"] == path)
+        now, _ = bluez.choose(self.adapters(), self.set.get("adapter", {}))
+        return bool((self.bt.up or path == "bridge") and now and now["path"] == path)
 
     def services(self, dev: str) -> list[str]:
         out = list(self.bt.objects.get(dev, {}).get(bluez.DEVICE, {}).get("UUIDs", []))
@@ -234,6 +263,157 @@ class Heater:
             await self.nap(POLL)
         if not self.kick.is_set():
             self.note = "The connection dropped. Trying again."
+
+    # --- through the Wi-Fi bridge -------------------------------------------------------------------
+    async def bridge_link(self, me: dict):
+        """The bridge holds the connection to the heater; this keeps it told what to do, and reads what it hears."""
+        b, silent = self.bridge, 0
+        self.bridge_free, self.told = False, ()
+        try:
+            while not self.kick.is_set() and self.still("bridge"):
+                try:
+                    await self.bridge_turn(me)
+                    silent = 0
+                except br.Gone:
+                    self.char, silent = "", silent + 1
+                    if silent > 1 or self.stage != "connected":
+                        self.stage = "looking"
+                        self.note = ("The Wi-Fi bridge isn't answering. Check that it has power and that the Wi-Fi reaches it."
+                                     + (" If it still has power, it switches the heater off itself when the time is up." if self.run and not self.run.get("stop") else ""))
+                await self.nap(POLL if silent < 5 else 12)
+        finally:
+            self.char = ""
+            if self.stage in ("connected", "connecting"):
+                self.stage = "looking"
+            if self.lent_until > self.clock() and b.answers:
+                try:
+                    await b.order(br.LEND, int(self.lent_until - self.clock()).to_bytes(2, "little"))
+                except bluez.BtError:
+                    pass
+
+    async def bridge_turn(self, me: dict):
+        b = self.bridge
+        if not me:
+            await b.let_go()
+            self.stage, self.note = "no_heater", ""
+            if self.clock() < self.search_until:
+                self.stage = "searching"
+                await b.order(br.SCAN, bytes([max(1, min(60, int(self.search_until - self.clock())))]))
+                while self.clock() < self.search_until + 1 and not self.kick.is_set():
+                    for d in await b.found():
+                        self.nearby[d["address"]] = {"id": d["address"], "name": d["name"][:40] or self.nearby.get(d["address"], {}).get("name", ""), "signal": d["signal"],
+                                                     "likely": p.looks_like_heater(d["name"], d["ids"]), "family": p.family(d["ids"])}
+                    await self.nap(2)
+                self.stage = "no_heater"
+            return
+        if self.told != (b.start, me["address"], self.pin):
+            if await b.heater(me["address"], self.pin) == br.TIMED:
+                self.note = "The bridge is still switching off another heater."
+                return
+            self.told = (b.start, me["address"], self.pin)
+        if b.state.get("link") == "lent":
+            await b.order(br.LEND, bytes(2))
+        if not self.acting.locked():
+            await self.same_limit()
+        if self.char:
+            if await self.ask():
+                self.note = ""
+            elif b.at is None:
+                raise br.Gone
+            elif self.clock() - self.heard > 12 and self.char:
+                self.note = ("It's connected, but its answers aren't in a language this app knows." if self.unknown else
+                             "It's connected, but doesn't answer. Is the heater's PIN right?")
+        else:
+            await b.order(br.STATUS, b"\0")
+            self.from_bridge()
+        link = b.state["link"]
+        if link == "connected" and not self.char:
+            self.char, self.note, self.unknown = "bridge", "", 0
+        elif link != "connected":
+            self.char = ""
+            if link == "wrong":
+                self.note = "It connects, but it doesn't have the heater's control channel, so it's probably something else."
+            elif self.clock() - max(self.heard, self.born) > 40:
+                self.note = "The bridge can't find the heater. It may be connected to a phone (close the heater page or tap Disconnect there), out of range, or without power."
+        self.stage = {"none": "looking", "lent": "looking"}.get(link, link)
+
+    async def same_limit(self):
+        """The box and the bridge keep the same time limit, so either can switch the heater off without the other."""
+        b, s = self.bridge, self.bridge.state
+        if self.run.get("stop") or self.overdue():
+            if not s["off_wanted"] and self.off_seen < 3:
+                await b.order(br.OFF)
+        elif self.run:
+            left = self.time_left()
+            if not s["off_wanted"] and self.off_seen < 3 and (not s["timed"] or abs(s["left"] - left) > 20):
+                await b.order(br.LIMIT, left.to_bytes(4, "little"))
+        elif s["timed"] and self.limit_gone:
+            await b.order(br.LIMIT, bytes(4))
+        elif s["timed"]:                          # the bridge knows about a time limit that this box has lost: the safe one counts
+            now = time.time()
+            self.set_run({"ends": now + s["left"], "minutes": max(1, round(s["left"] / 60)), "at": now, "from": "", "away": False})
+        self.limit_gone = False
+
+    def time_left(self) -> int:
+        return max(1, min(43200, round(self.run["ends"] - time.time()))) if self.run else 0
+
+    async def bridge_send(self, data: bytes):
+        """One of the four commands, as an order for the bridge. It builds the command itself, and can't build another."""
+        cmd, arg = data[4], data[5]
+        if cmd == p.POWER and arg:
+            code, _ = await self.bridge.order(br.ON, self.time_left().to_bytes(4, "little"))
+        elif cmd == p.POWER:
+            code, _ = await self.bridge.order(br.OFF)
+        elif cmd == p.STATUS:
+            code, _ = await self.bridge.order(br.STATUS, b"\1", wait=2.6, tries=3)
+        else:
+            code, _ = await self.bridge.order({p.MODE: br.MODE, p.TARGET: br.TARGET}[cmd], bytes([arg]))
+        self.from_bridge()
+        if code == br.NOT_CONNECTED:
+            self.char = ""
+            raise bluez.BtError("NotConnected", "the bridge lost the heater")
+        if code != br.OK:
+            raise No(br.WORDS.get(code, "The bridge didn't accept that."))
+
+    def from_bridge(self):
+        s = self.bridge.state
+        if not s:
+            return
+        self.signal, self.signal_live = (s["signal"] or None, True) if s["link"] == "connected" else (self.signal, False)
+        if s["seq"] != self.bridge_seq and s["frame"] and s["age"] < FRESH and s["address"] == (self.set.get("heater") or {}).get("address", "").upper():
+            self.got(s["frame"])
+            self.at -= s["age"]
+            self.heard -= s["age"]
+        self.bridge_seq = s["seq"]
+        if self.bridge_offs is not None and s["offs"] != self.bridge_offs and s["why"] in (2, 3):
+            self.event("The bridge switched the heater off: " + ("time was up" if s["why"] == 2 else "it had restarted, and this box didn't answer"))
+        self.bridge_offs = s["offs"]
+        if self.bridge_version and s["version"] != self.bridge_version:
+            self.event(f"The bridge now runs version {s['version']}")
+        self.bridge_version = s["version"]
+
+    async def bridge_update(self):
+        new, s = br.newest(), self.bridge.state
+        if not (self.bridge.answers and s):
+            raise No("The bridge isn't answering right now.")
+        if not self.newer(new, s):
+            raise No("The bridge already has the newest program.")
+        code = await self.bridge.update(self.port)
+        if code != br.OK:
+            raise No(br.WORDS.get(code, "The bridge didn't accept that."))
+        self.event(f"The bridge is getting its new program, {new['version']}")
+        return "The bridge is getting its new program. It takes a minute or two, and it starts again by itself."
+
+    @staticmethod
+    def newer(new: dict, s: dict) -> bool:
+        return bool(new and s) and [int(x) for x in new["version"].split(".")] > [int(x) for x in s["version"].split(".")]
+
+    def bridge_view(self) -> dict | None:
+        if not self.bridge.there:
+            return None
+        s, new = self.bridge.state, br.newest()
+        return {"answers": self.bridge.answers, "version": s.get("version", ""), "newer": new["version"] if self.newer(new, s) else "",
+                "wifi": s.get("wifi") or None, "update": {1: "loading", 2: "failed", 3: "starting"}.get(s.get("update"), ""), "percent": s.get("percent", 0)}
 
     async def nap(self, s: float):
         try:
@@ -271,6 +451,8 @@ class Heater:
         async with self.sending:
             if not self.char:
                 raise No("The heater isn't connected right now.")
+            if self.on_bridge:
+                return await self.bridge_send(data)
             await self.bt.write(self.char, data)
             await asyncio.sleep(0.25)             # the board drops commands that come too close together
 
@@ -345,10 +527,10 @@ class Heater:
 
     async def use_adapter(self, address: str):
         self.not_while_timed()
-        a = next((a for a in self.bt.adapters() if a["address"] == address), None)
+        a = next((a for a in self.adapters() if a["address"] == address), None)
         if address and not a:
             raise No("That adapter isn't there any more.")
-        self.set["adapter"] = {"auto": False, "address": a["address"], "usb": a["usb"], "external": bool(a["external"]), "name": bluez.label(a)} if a else {}
+        self.set["adapter"] = self.chosen(a) if a else {}
         self.save()
         self.event(f"The Bluetooth adapter was changed to {bluez.label(a)}" if a else "The Bluetooth adapter is picked automatically again")
         self.signal, self.asked = None, []
@@ -426,6 +608,12 @@ class Heater:
             self.last_off = self.clock()
             if not self.connected:
                 self.event("Off was pressed" + self.by(away, who) + ", but the heater isn't connected", "warn")
+                if self.on_bridge:
+                    try:                              # the bridge may still be able to reach it, or will before this box can
+                        await self.bridge.order(br.OFF)
+                        raise No("The bridge isn't connected to the heater right now. It switches it off as soon as it can reach it. To stop it sooner, use the heater's own buttons or remote.")
+                    except bluez.BtError:
+                        pass
                 raise No("The heater isn't connected right now. This box switches it off as soon as it can reach it. To stop it sooner, use its own buttons or remote.")
             if await self.off_now():
                 self.set_run({})
@@ -498,6 +686,7 @@ class Heater:
     def set_run(self, run: dict):
         store.write("run.json", run)
         self.run, self.off_failed, self.last_off = run, 0, -1e9
+        self.limit_gone = not run
         self.off_seen = 0
         self.run_mono = self.clock() + run["ends"] - time.time() if run else None
 
@@ -558,7 +747,8 @@ class Heater:
                 "signal": self.signal, "signal_live": self.signal_live,
                 "answered": round(100 * sum(answered) / len(answered)) if answered else None, "asked": len(answered),
                 "choices": [{"id": x["address"], "name": bluez.label(x), "in_use": bool(a and x["path"] == a["path"]), "links": x["links"]}
-                            for x in self.bt.adapters()]},
+                            for x in self.adapters()],
+                "bridge": self.bridge_view()},
             "searching": max(0, round(self.search_until - now)) if self.search_until > now else 0,
             "looked": 0 < self.search_until <= now,
             "nearby": sorted(self.nearby.values(), key=lambda d: (not d["likely"], not d["name"], -(d["signal"] or -999))) if not me else [],
@@ -573,6 +763,8 @@ class Heater:
             return "warn", "The Bluetooth adapter is missing"
         if not self.set.get("heater"):
             return "ok", "No heater set up here"
+        if self.on_bridge and not self.bridge.answers and self.clock() - self.born > 60:
+            return "warn", "The Wi-Fi bridge isn't answering"
         if self.stage == "lent":
             return "ok", "Let go for a phone, back in a few minutes"
         if not self.fresh():

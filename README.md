@@ -2,7 +2,7 @@
 
 A small web page that controls a Bluetooth diesel air heater (the common "AirHeaterBLE" controller board used in many VEVOR-style heaters) straight from your phone, without the maker's app.
 
-There's also a [box version](box/README.md) that looks after the heater from a small Ubuntu computer in the house. This page stays the backup, and needs nothing but a phone.
+There's also a [box version](box/README.md) that looks after the heater from a small Ubuntu computer in the house. For a heater that's out of its reach there's a [Bluetooth to Wi-Fi bridge](bridge/README.md) on a small board. This page stays the backup, and needs nothing but a phone.
 
 ## Use it
 

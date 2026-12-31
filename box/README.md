@@ -4,8 +4,8 @@ Looks after a Bluetooth diesel heater (the common "AirHeaterBLE" board in many V
 
 ## Install
 
-    tar xzf diesel-heater-1.0.1.tar.gz
-    sudo bash diesel-heater-1.0.1/install.sh
+    tar xzf diesel-heater-1.1.0.tar.gz
+    sudo bash diesel-heater-1.1.0/install.sh
 
 Ubuntu 22.04 or newer. It uses Ubuntu's own Bluetooth and Python packages, so on a normal desktop install nothing is downloaded. The page is on port 8440 (`/etc/default/diesel-heater`).
 
@@ -21,6 +21,27 @@ Disconnect every phone from the heater first, because it hides while something i
 - The page shows the adapter in use, the heater's signal and how many questions the heater answered in the last 10 minutes. Two adapters measure signal differently, so the answers say more.
 - It only connects to the heater, only listens while it looks for it, and never resets an adapter. Another program can use the same adapter or a different one.
 
+## The Bluetooth to Wi-Fi bridge
+
+For a heater that's too far away for the box's Bluetooth: a small board (Seeed Studio XIAO ESP32S3, with its antenna) that sits near the heater on a USB charger, inside the 2.4 GHz Wi-Fi. The app uses it like another adapter.
+
+Plug the board into the box with a USB cable that carries data, and run:
+
+    sudo diesel-heater bridge
+
+It asks which Wi-Fi to join, loads the program, and waits until the bridge answers. Then move the board to its charger. Run it again to change the Wi-Fi. It adds Ubuntu's `esptool` the first time, so that once it needs the internet.
+
+- The app finds the bridge by itself on the home network. No address is typed in, and it works with no internet.
+- Only this box can give it orders: each message is signed with a key that's made during setup.
+- The bridge keeps the time limit too. If the box or the Wi-Fi is gone, it still switches the heater off, the normal way, with the fan cooling it down.
+- It never starts the heater by itself. After a power cut in a timed run it carries on with the time that was left, and if the box doesn't answer within 10 minutes, it switches the heater off.
+- If it's missing, the page says so. It doesn't quietly switch to another adapter.
+- Later versions reach the bridge over Wi-Fi, with a button on the page while the heater is off. If a new program doesn't hear from the box within 5 minutes, the old one comes back.
+
+Its light: quick blinks, not set up; slow blinks, no Wi-Fi; a short flash every two seconds, no heater; steady, connected to the heater.
+
+How it works inside is in [../bridge](../bridge/README.md).
+
 ## What it does
 
 - On, off, level (1 to 10) or target temperature, room and heater temperature, battery voltage, faults.
@@ -33,7 +54,7 @@ Disconnect every phone from the heater first, because it hides while something i
 
 It can only build four commands: read status, set mode, on/off, and set level or temperature. Fuel pump, altitude, calibration and timer settings are never touched, and the heater's own safety shutdowns stay in charge. Heaters of other families are recognised and left alone: some of them switch on and off with the same command, so guessing would be dangerous.
 
-**Its limit:** if the box loses power or Bluetooth, the heater keeps running until someone stops it. Keep the exhaust outside and a carbon monoxide alarm working.
+**Its limit:** if the box loses power or Bluetooth, the heater keeps running until someone stops it. With a bridge, that's only so when the bridge is gone as well, or when no time was set. Keep the exhaust outside and a carbon monoxide alarm working.
 
 ## Buttons, and other houses
 
@@ -45,7 +66,7 @@ With an App Hub that knows more houses, the page has a house picker. The box you
 
 - `GET /health`: version, `level` (ok, warn, bad) and one sentence.
 - `GET /api/status`, `GET /api/status?house=ID`: everything on the page.
-- `POST /api/do` with `X-Diesel-Heater: 1` and JSON: `do` is `on`, `off`, `target`, `limit`, `look`, `take`, `forget`, `adapter`, `lend` or `heater_pin`.
+- `POST /api/do` with `X-Diesel-Heater: 1` and JSON: `do` is `on`, `off`, `target`, `limit`, `look`, `take`, `forget`, `adapter`, `lend`, `heater_pin` or `bridge_update`.
 
 ## Parts
 
@@ -54,6 +75,7 @@ With an App Hub that knows more houses, the page has a house picker. The box you
 | `dieselheater/protocol.py` | The heater's messages and the four commands |
 | `dieselheater/bluez.py` | Ubuntu's Bluetooth over D-Bus, choosing the adapter, signal strength |
 | `dieselheater/heater.py` | The connection, the rules for starting and stopping, the time limit |
+| `dieselheater/bridge.py`, `bridge_setup.py`, `board/` | The Wi-Fi bridge: its messages, its set-up over USB, and the program that goes on it |
 | `dieselheater/houses.py` | The other houses and the PIN, through the App Hub |
 | `dieselheater/web.py`, `static/index.html` | The page and its API |
 | `tests/` | `bash tests/run.sh` runs the whole program against a pretend BlueZ, adapters, heater and hub |

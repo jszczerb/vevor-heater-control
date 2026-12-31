@@ -282,6 +282,8 @@ def choose(adapters: list[dict], want: dict) -> tuple[dict | None, str]:
 
 
 def label(a: dict) -> str:
+    if a.get("bridge"):
+        return a["product"]
     where = {True: "plugged in", False: "built in", None: ""}[a["external"]]
     return (a["product"] or "Bluetooth adapter") + (f" ({where})" if where else "")
 

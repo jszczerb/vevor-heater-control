@@ -1,13 +1,13 @@
-# Rebuild prompt: Heater Control (diesel heater: phone page and box version)
+# Rebuild prompt: Heater Control (diesel heater: phone page, box version and Wi-Fi bridge)
 
-Version this rebuilds: the phone page and box version 1.0.1, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
+Version this rebuilds: the phone page and box version 1.1.0 with bridge program 1.0.0, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
 Last updated: December 31, 2026.
 
 Paste everything below this line into a new Claude session to rebuild the app from scratch.
 
 ---
 
-There are two parts that share one heater protocol: a phone page (the backup, needs only a phone) and a box version that runs on a small Ubuntu computer in the house. Build the phone page first, then the box version described further down.
+There are three parts that share one heater protocol: a phone page (the backup, needs only a phone) and a box version that runs on a small Ubuntu computer in the house. A third part is optional: a small board near the heater that joins its Bluetooth to the home Wi-Fi. Build the phone page first, then the box version and the bridge described further down.
 
 # Part 1: the phone page
 
@@ -111,7 +111,36 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 
 `bash box/tests/run.sh` runs the parts and then the whole program against a pretend BlueZ on a private D-Bus, with pretend adapters, heater and hub. Cover: the plugged-in adapter wins, hci numbers swapped, adapter pulled out, off pressed while disconnected, time limit over a restart, wrong PIN, start from away refused for each reason, unknown heater families never written to.
 
-# Both parts
+# Part 3: the Bluetooth to Wi-Fi bridge (bridge/ and box/dieselheater/bridge*.py)
+
+For a heater that's too far from the box. Board: Seeed Studio XIAO ESP32S3 with its outside antenna, on a USB charger near the heater.
+
+## The board's program (C, ESP-IDF 5.4, NimBLE central)
+
+- Split it: `core.c` holds every decision and no hardware, so it can be tested on any computer with a pretend clock; `ble.c` the heater's connection; `network.c` the Wi-Fi; `main.c` messages, updates and settings; `pretend.c` a pretend heater for Espressif's QEMU emulator (built with its Ethernet in place of Wi-Fi and software SHA).
+- It builds the four commands itself from an operation and a checked value. Raw commands are never passed on.
+- It scans for the heater's address, connects, asks for a larger MTU, subscribes to FFE1, and reads the status every 3 s. Commands go 250 ms apart, and Off goes before anything that waits.
+- A start is one signed order, needs a connection and a reading under 10 s old, is sent once and never kept.
+- The time limit (up to 12 hours) is saved on the board before the start is sent, and every minute after. At the end it sends Off until the heater reports no flame three times in a row. Off that was asked for is kept over a lost connection and a restart.
+- After a restart in a timed run it goes on with at most the saved time, and switches off if the box doesn't answer within 10 minutes.
+- Messages over UDP port 8441, signed with HMAC-SHA256 (first 16 bytes) and a 32-byte key; a random number per start of the bridge; a count that must go up; the same message id gets the same answer and is done once; no answer at all without the right signature.
+- Two program slots with rollback. An update is ordered by a signed message with size and SHA-256, fetched from the box over HTTP, only while nothing burns and no time runs, and kept only after the box has been heard; otherwise the old one returns after 5 minutes.
+- Wi-Fi name, password and key live in a small flash part of their own, written over USB. They are never in the repo or the package.
+
+## The box side
+
+- The bridge is one more adapter in the list. Setting it up picks it. It never falls back quietly to another one, and works on a box with no Bluetooth of its own.
+- Finding it with no fixed address: ask where it was last, then broadcast on each home network, then ask each address in it slowly (a firewall may drop answers to a broadcast; and too many unanswered addresses at once block the way out, so use several sockets and a pause).
+- The box and the bridge keep the same time limit. If the box has lost its own, it takes over the bridge's.
+- The app's finished board files are in `box/dieselheater/board/` with `program.json` (version, sizes, SHA-256), and served at `/bridge.bin`.
+- `sudo diesel-heater bridge`: waits for a board on USB (maker 303a), offers the Wi-Fi this box is on (from NetworkManager) or asks, makes a new key, loads everything with Ubuntu's `esptool` and `--no-stub` (Ubuntu's package lacks the helper for this chip), restarts the app, and waits until the bridge answers.
+
+## Tests
+
+`python3 bridge/test_core.py` for the decisions, with random orders, lost connections and restarts. In the emulator with the whole box app: set-up into an empty board, start, level, stop, time limit with the box gone, crash and power cut in a timed run, forged and repeated messages, updates (wrong checksum, good one, one that never hears the box), finding it over DHCP and behind a firewall. The emulator keeps old code after a soft restart, so start it afresh after an update.
+
+# Both the box and the phone page
+
 
 ## Safety rules (must keep)
 
@@ -127,7 +156,8 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 ## Current status and known gaps (Dec 31, 2026)
 
 - Phone page: live since Dec 14, 2026. First tried on the real heater Dec 31, 2026: connected the first time, encrypted AA66 format, the default PIN, highest level 10. It started from the page and lit on a weak battery (10.0 V while lighting, 11.1 V once running). The low-battery warning, Bluetooth name and logged replies were added afterwards and tried only with a pretend heater.
-- Box version 1.0.0: finished Dec 31, 2026, tested only on pretend boxes, adapters and heater. Still to try: a real USB adapter, the real heater, real Ubuntu Bluetooth, reading the live signal, and Ubuntu versions other than 24.04.
+- Box version 1.0.0 ran on a real box on Dec 31, 2026, but took the built-in Bluetooth for a plugged-in one, and hadn't found the heater. 1.1.0 fixes the choice and adds the bridge. Still to try with a box: the real heater, and reading the live signal.
+- Bridge program 1.0.0: compiled for the real board and tested only in the emulator with a pretend heater. Still to try: real Bluetooth, real Wi-Fi, both at once on one antenna, and loading over real USB.
 - The heater's Bluetooth name isn't known yet.
 - Hcalory-format heaters are detected but not supported.
-- Options not taken: ESP32 bridge with Home Assistant, native phone app.
+- Options not taken: Home Assistant, native phone app.

@@ -1,0 +1,3 @@
+config PRETEND
+    bool "Pretend heater and network, for the emulator only"
+    default n

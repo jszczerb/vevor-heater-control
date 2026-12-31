@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import APP_ID, NAME, __version__
 from .bluez import BtError
+from .bridge import PROGRAM
 from .heater import No
 
 log = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
         who = str(order.get("from_house") or "")[:40]
         away = away or bool(who)
         what = order.get("do")
-        if what not in ("on", "off", "target", "limit", "look", "take", "forget", "adapter", "lend", "heater_pin"):
+        if what not in ("on", "off", "target", "limit", "look", "take", "forget", "adapter", "lend", "heater_pin", "bridge_update"):
             return {"ok": False, "text": "Not a button this app has."}
         if what != "look":
             wrong = houses.check_pin(order.get("pin"))
@@ -70,7 +71,8 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
               "target": lambda: heater.target(str(order.get("kind")), value), "limit": lambda: heater.limit(minutes, away, who),
               "look": heater.look, "take": lambda: heater.take(str(order.get("id"))), "forget": heater.forget,
               "adapter": lambda: heater.use_adapter(str(order.get("id") or "")), "lend": lambda: heater.lend(10 if order.get("yes") is True else 0),
-              "heater_pin": lambda: heater.heater_pin(str(order.get("value") or ""))}[what]
+              "heater_pin": lambda: heater.heater_pin(str(order.get("value") or "")),
+              "bridge_update": heater.bridge_update}[what]
         try:
             return {"ok": True, "text": in_loop(go()) or "Done."}
         except No as e:
@@ -107,6 +109,8 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
                     return self.send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
                 if url.path == "/icon.svg":
                     return self.send(200, (STATIC / "icon.svg").read_bytes(), "image/svg+xml")
+                if url.path == "/bridge.bin":    # the bridge's program, for the bridge itself; there's nothing secret in it
+                    return self.send(200, (PROGRAM / "bridge.bin").read_bytes(), "application/octet-stream")
                 if url.path == "/health":
                     level, text = in_loop(now(heater.health), 5)
                     return self.send(200, {"app": APP_ID, "name": NAME, "version": __version__, "ok": True, "level": level, "text": text})
