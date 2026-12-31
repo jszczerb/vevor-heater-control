@@ -29,6 +29,7 @@ from .bluez import BtError
 log = logging.getLogger(__name__)
 PORT = 8441
 STATUS, ON, OFF, MODE, TARGET, LIMIT, HEATER, SCAN, FOUND, LEND, UPDATE, INFO = range(1, 13)
+BY_PHONE = 64            # added to what was done last, when a phone did it over the bridge's Bluetooth
 OK, AGAIN, STALE, NOT_CONNECTED, NO_READING, ALREADY_ON, COOLING, BAD, TIMED, NOT_SENT, RUNNING, NO_HEATER = range(12)
 WORDS = {NOT_CONNECTED: "The bridge isn't connected to the heater right now.", NO_READING: "The bridge has no fresh reading from the heater.",
          ALREADY_ON: "The heater is already on.", COOLING: "The heater is still cooling down. Try again in a few minutes.",

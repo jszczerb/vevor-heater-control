@@ -333,6 +333,13 @@ void app_main(void) {
             if (ev.len) core_frame(&core, ev.data, ev.len, now);
             else core_link(&core, ev.link);
         }
+        phone_order_t ask;
+        while (link_phone(&ask)) {
+            uint8_t o[PHONE_OUT];
+            int n = phone_order(&core, ask.d, ask.len, up.state == UP_LOADING || up.state == UP_READY, o, now);
+            if (n && ask.d[0] != OP_STATUS) ESP_LOGI(TAG, "a phone's order %d: %d", ask.d[0], o[2]);
+            if (n) link_phone_answer(ask.who, o, n);
+        }
         core.rssi = link_rssi();
         bool want = core_wants_link(&core, now);
         link_run(want, core.s.addr, now);

@@ -14,7 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static QueueHandle_t events;
+static QueueHandle_t events, phones;
+static struct sockaddr_in phone_from;
 static bool connected, gone, deaf, on;
 static uint8_t step, mode = 1, level = 3;
 static int volts = 128;
@@ -33,7 +34,7 @@ static void answer(void) {
     xQueueSend(events, &e, 0);
 }
 
-void link_start(void) { events = xQueueCreate(24, sizeof(link_event_t)); }
+void link_start(void) { events = xQueueCreate(24, sizeof(link_event_t)), phones = xQueueCreate(6, sizeof(phone_order_t)); }
 bool link_next(link_event_t *e) { return xQueueReceive(events, e, 0) == pdTRUE; }
 int8_t link_rssi(void) { return -52; }
 
@@ -76,10 +77,10 @@ static void hear(void) {
         cmd_sock = socket(AF_INET, SOCK_DGRAM, 0);
         bind(cmd_sock, (void *)&a, sizeof a);
     }
-    char w[32] = "";
+    char w[48] = "";
     struct sockaddr_in from;
     socklen_t fl = sizeof from;
-    int n = recvfrom(cmd_sock, w, 31, MSG_DONTWAIT, (void *)&from, &fl);
+    int n = recvfrom(cmd_sock, w, 47, MSG_DONTWAIT, (void *)&from, &fl);
     if (n <= 0) return;
     w[n] = 0;
     if (!strcmp(w, "gone")) gone = true;
@@ -89,6 +90,13 @@ static void hear(void) {
     if (!strcmp(w, "hand_on") && !on) on = true, go(1);
     if (!strcmp(w, "hand_off") && on) on = false, go(4);
     if (!strncmp(w, "volts ", 6)) volts = atoi(w + 6);
+    if (!strncmp(w, "phone ", 6)) {            // phone 0104d2: what a phone would send, answered in the same pieces
+        phone_order_t o = {.who = 1};
+        unsigned v;
+        for (char *p = w + 6; o.len < PHONE_IN && sscanf(p, "%2x", &v) == 1; p += 2) o.d[o.len++] = v;
+        phone_from = from;
+        xQueueSend(phones, &o, 0);
+    }
     int ms;
     if (sscanf(w, "touch %d %d %d", &fx, &fy, &ms) == 3) f_until = now_ + ms;
     if (!strcmp(w, "shot")) shot(&from);
@@ -118,4 +126,10 @@ int link_found(int from, uint8_t *o, int max) {
     if (from) { o[0] = 2; return 1; }
     memcpy(o, two, sizeof two);
     return sizeof two;
+}
+
+bool link_phone(phone_order_t *o) { return xQueueReceive(phones, o, 0) == pdTRUE; }
+void link_phone_answer(uint16_t who, const uint8_t *d, int len) {
+    uint8_t p[PHONE_PIECE];
+    for (int i = 0, n; (n = phone_piece(d, len, i, p)); i++) sendto(cmd_sock, p, n, 0, (const void *)&phone_from, sizeof phone_from);
 }

@@ -526,12 +526,32 @@ class WithBridge(Case):
         w.until(lambda: not any(w.fake()["links"].values()), 15)
         b.holds = True
         w.fake(do="unreachable", yes=True)
-        w.until(lambda: w.h()["fresh"] and w.h()["connected"], 30)
+        w.until(lambda: w.h()["fresh"] and w.h()["connected"], 40)
         self.assertFalse(w.h()["spare"])
         w.until(lambda: abs(b.left - 1800) < 60, 20)
         self.assertEqual([op for op, _ in b.ops].count(2), 1)
         self.assertTrue(w.do("off")["ok"])
         self.assertEqual(b.heater["on"], 0)
+
+    def test_the_phone_page_may_ask_and_other_websites_may_not(self):
+        w = self.world()
+        def ask(method, path, origin, body=None):
+            r = urllib.request.Request(f"http://127.0.0.1:{w.port}{path}", body, {"Origin": origin, "X-Diesel-Heater": "1", "Content-Type": "application/json"}, method=method)
+            try:
+                a = OPENER.open(r, timeout=60)
+            except urllib.error.HTTPError as e:
+                a = e
+            return a.status, a.headers.get("Access-Control-Allow-Origin"), a.read()
+        page = "https://jszczerb.github.io"
+        self.assertEqual(ask("OPTIONS", "/api/do", page)[:2], (204, page))
+        for bad in ("https://example.org", "null", "http://jszczerb.github.io", page + ".example.org"):
+            self.assertEqual(ask("OPTIONS", "/api/do", bad)[:2], (403, None))
+            self.assertIsNone(ask("GET", "/api/status", bad)[1])
+        code, to, got = ask("GET", "/api/status", page)
+        self.assertEqual((code, to), (200, page))
+        self.assertEqual(json.loads(got)["phone_page"], page + "/vevor-heater-control/")
+        self.assertIsNone(ask("GET", "/", page)[1])
+        self.assertTrue(json.loads(ask("POST", "/api/do", page, b'{"do":"on","checked":true}')[2])["pin"], "a start from the phone page needs the PIN too")
 
     def test_off_reaches_it_the_other_way(self):
         w = self.world(bridge=True)

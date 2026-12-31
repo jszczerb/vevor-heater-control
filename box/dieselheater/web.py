@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import APP_ID, NAME, __version__
+from . import APP_ID, NAME, PHONE_PAGE, __version__
 from .bluez import BtError
 from .bridge import PROGRAM
 from .heater import No
@@ -22,6 +22,7 @@ from .heater import No
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).with_name("static")
 TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+PHONE_SITE = "{0.scheme}://{0.netloc}".format(urlsplit(PHONE_PAGE))
 PASSED_ON = ("X-Forwarded-For", "Forwarded", "Tailscale-User-Login")
 
 
@@ -115,6 +116,10 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
                          ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
                          ("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'")):
                 self.send_header(k, v)
+            if self.path.startswith("/api/"):
+                self.send_header("Vary", "Origin")
+                if self.headers.get("Origin") == PHONE_SITE:
+                    self.send_header("Access-Control-Allow-Origin", PHONE_SITE)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(data)
@@ -141,7 +146,7 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
                         st = {"app": APP_ID, "house": house, "house_name": houses.name(house), "here": False, "live": False, "heard": None, "heater": None}
                     elif st is not me:
                         st["away"] = st["off_needs_pin"] = True
-                    return self.send(200, {**st, "houses": houses.list(me["heater"]["has_heater"]), "hub": houses.hub})
+                    return self.send(200, {**st, "houses": houses.list(me["heater"]["has_heater"]), "hub": houses.hub, "phone_page": PHONE_PAGE})
                 if url.path == "/api/check" and self.client_address[0] in ("127.0.0.1", "::1"):
                     return self.send(200, {**mine(False), "frame": heater.frame.hex(" "), "bluetooth_up": heater.bt.up})
             except Exception:
@@ -151,9 +156,18 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
 
         do_HEAD = do_GET
 
+        def do_OPTIONS(self):
+            """A browser asks before a website sends an order here. Only the phone page gets a yes, and its orders meet the same PIN rules."""
+            yes = self.headers.get("Origin") == PHONE_SITE and urlsplit(self.path).path.startswith("/api/")
+            self.send_response(204 if yes else 403)
+            for k, v in ((("Access-Control-Allow-Origin", PHONE_SITE), ("Access-Control-Allow-Methods", "GET, POST"), ("Access-Control-Allow-Headers", "content-type, x-diesel-heater"),
+                          ("Access-Control-Allow-Private-Network", "true"), ("Access-Control-Max-Age", "600")) if yes else ()) + (("Vary", "Origin"), ("Content-Length", "0")):
+                self.send_header(k, v)
+            self.end_headers()
+
         def do_POST(self):
             self.close_connection = True
-            # Another website open in the same browser can't send this header here without being asked, and the answer is never yes.
+            # Another website open in the same browser can't send this header here without asking first, and only the phone page gets a yes.
             if self.headers.get("X-Diesel-Heater") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 return self.send(403, {"ok": False, "text": "Use the app's own page."})
             try:

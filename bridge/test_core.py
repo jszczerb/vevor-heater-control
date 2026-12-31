@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SO = Path(tempfile.mkdtemp()) / "core.so"
-subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-O1", "-shared", "-fPIC", "-o", SO, HERE / "main/core.c"], check=True)
+subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-O1", "-shared", "-fPIC", "-o", SO, HERE / "main/core.c", HERE / "main/phone.c"], check=True)
 lib = C.CDLL(str(SO))
 STATUS, ON, OFF, MODE, TARGET, LIMIT, HEATER, SCAN, FOUND, LEND, UPDATE = range(1, 12)
 DONE, AGAIN, STALE, NOT_CONNECTED, NO_READING, ALREADY_ON, COOLING, BAD, TIMED, NOT_SENT, RUNNING, NO_HEATER = range(12)
@@ -27,6 +27,8 @@ lib.core_init.argtypes = [C.c_void_p, C.c_void_p, Calls, C.c_uint64]
 lib.core_frame.argtypes = [C.c_void_p, C.c_char_p, C.c_int, C.c_uint64]
 lib.core_order.argtypes = [C.c_void_p, C.c_uint8, C.c_char_p, C.c_int, C.c_uint64]
 lib.core_order.restype = C.c_uint8
+lib.phone_order.argtypes = [C.c_void_p, C.c_char_p, C.c_int, C.c_bool, C.c_char_p, C.c_uint64]
+lib.phone_piece.argtypes = [C.c_char_p, C.c_int, C.c_int, C.c_char_p]
 lib.core_status.argtypes = [C.c_void_p, C.c_char_p, C.c_uint64]
 for f in ("tick", "heard"):
     getattr(lib, "core_" + f).argtypes = [C.c_void_p, C.c_uint64]
@@ -92,6 +94,22 @@ class Board:
     def order(self, op, data=b""):
         lib.core_heard(self.mem, self.now)
         return lib.core_order(self.mem, op, data, len(data), self.now)
+
+    def phone(self, op, data=b"", pin=1234, updating=False):
+        """What a phone gets back, put together from the pieces: (result, status)."""
+        out, d, i = C.create_string_buffer(128), b"", 0
+        n = lib.phone_order(self.mem, bytes([op]) + pin.to_bytes(2, "little") + data, 3 + len(data), updating, out, self.now)
+        while True:
+            p = C.create_string_buffer(20)
+            k = lib.phone_piece(out, n, i, p)
+            if not k:
+                break
+            assert p.raw[0] & 127 == i and k <= 20
+            d, i = d + p.raw[1:k], i + 1
+            if p.raw[0] & 128:
+                break
+        assert d == out.raw[:n]
+        return (d[2], d[3:]) if d else None
 
     def view(self):
         b = C.create_string_buffer(128)
@@ -227,6 +245,30 @@ class Core(unittest.TestCase):
             self.assertEqual(b.order(op, data), TIMED)
         self.assertEqual(b.order(UPDATE), RUNNING)
         self.assertFalse(lib.core_may_restart(b.mem, b.now))
+
+    def test_a_phone(self):
+        b = ready()
+        r, s = b.phone(STATUS)
+        self.assertEqual((r, s[4], s[27]), (DONE, CONNECTED, 48))
+        self.assertEqual(b.phone(ON, u32(3600), pin=1), (32, b""))
+        self.assertEqual([b.phone(ON, d)[0] for d in (b"", u32(0), u32(99999999))], [BAD] * 3)
+        self.assertEqual(b.phone(ON, u32(3600), updating=True)[0], RUNNING)
+        self.assertEqual([b.phone(op, ME)[0] for op in (HEATER, UPDATE, LEND, SCAN)], [BAD] * 4)
+        self.assertEqual(self.starts(b), 0)
+        r, s = b.phone(ON, u32(600))
+        self.assertEqual((r, self.starts(b), s[-7:-4]), (DONE, 1, bytes([0, 1, ON | 64])))
+        b.run(20)
+        self.assertEqual(b.phone(ON, u32(600))[0], ALREADY_ON)
+        self.assertEqual(b.phone(LIMIT, u32(300))[0], DONE)
+        b.run(400)                                       # the phone is long gone
+        self.assertEqual(b.heater["on"], 0)
+        b = ready()
+        b.order(ON, u32(0))
+        b.run(20)
+        self.assertEqual(b.phone(OFF, pin=9)[0], DONE, "Off needs no PIN")
+        b.run(20)
+        self.assertEqual(b.heater["on"], 0)
+        self.assertIsNone(b.phone(STATUS, bytes(20)))
 
     def test_anything_at_all(self):
         """Random orders, broken messages, lost connections and restarts. It only starts when told to, and a wanted off always comes."""

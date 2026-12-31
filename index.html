@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1115">
 <title>Heater Control</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
   :root {
     --bg: #0f1115; --card: #181b22; --card2: #20242d; --line: #2a2f3a;
@@ -53,6 +55,26 @@
   pre { background: #0a0c10; border-radius: 10px; padding: 10px; font-size: 11px; max-height: 220px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
   .note { font-size: 13px; color: var(--muted); }
   .hidden { display: none !important; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .row button, .small { width: auto; padding: 9px 14px; font-size: 14px; white-space: nowrap; }
+  .way { padding: 12px 16px; }
+  .way b { font-weight: 600; }
+  dialog { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 18px; padding: 18px; width: min(420px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  dialog h2 { font-size: 19px; margin: 0 0 10px; }
+  .times { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+  .times button { padding: 11px 4px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); font-size: 15px; cursor: pointer; }
+  .times button.active { border-color: var(--hot); color: var(--hot2); }
+  .times .all { grid-column: 1 / -1; }
+  label.check { justify-content: flex-start; align-items: flex-start; color: var(--text); font-size: 15px; }
+  label.check input { width: 22px; height: 22px; flex: none; }
+  .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .say { color: var(--bad); min-height: 1.4em; margin: 10px 0 0; font-size: 14px; }
+  button:disabled { opacity: .45; }
+  @media (min-width: 900px) {
+    main { max-width: 1080px; grid-template-columns: 1.1fr 1fr; align-items: start; }
+    header, .full { grid-column: 1 / -1; }
+  }
 </style>
 </head>
 <body>
@@ -62,23 +84,32 @@
     <span id="conn" class="pill">Not connected</span>
   </header>
 
-  <section id="unsupported" class="card hidden">
+  <section id="unsupported" class="card hidden full">
     <div class="big" style="font-size:20px">This browser can't use Bluetooth</div>
     <p class="sub">On Android, open this page in Chrome. On iPhone, Safari can't do it: open this page in the free Bluefy browser from the App Store.</p>
   </section>
 
-  <section id="connectCard" class="card">
-    <button id="connectBtn" class="btn">Connect to heater</button>
-    <p class="note">Stand near the heater with it plugged in, then pick it from the list. Close the maker's app first, since the heater talks to one device at a time. If a home box looks after it, press <b>Let go</b> in that app's settings first.</p>
+  <section id="wayCard" class="card way full hidden">
+    <div class="row"><div><b id="wayTitle"></b><div class="sub" id="wayText"></div></div><button id="wayBtn" class="btn ghost hidden"></button></div>
   </section>
 
-  <section id="errorCard" class="card error hidden">
+  <section id="offCard" class="card error hidden full">
+    <div class="big">Off hasn't got through yet</div>
+    <p class="note">It goes out again by itself as soon as there's a way to the heater, for the next few minutes. If you're near it, connect by Bluetooth now.</p>
+  </section>
+
+  <section id="connectCard" class="card full">
+    <button id="connectBtn" class="btn">Connect to heater</button>
+    <p class="note" id="connectNote">Stand near the heater with it plugged in, then pick it from the list. Close the maker's app first, since the heater talks to one device at a time. If a home box looks after it, press <b>Let go</b> in that app's settings first. If there's a Wi-Fi bridge at the heater, pick <b>Bridge to heater</b>.</p>
+  </section>
+
+  <section id="errorCard" class="card error hidden full">
     <span class="sub">Heater reports</span>
     <div class="big" id="errorText"></div>
     <p class="note">Check the heater and its manual. The heater's own safety shutdown handles faults; this page won't override it.</p>
   </section>
 
-  <section id="supplyCard" class="card hidden">
+  <section id="supplyCard" class="card hidden full">
     <span class="sub">Supply</span>
     <div class="big" id="supplyText" style="font-size:22px"></div>
     <p class="note" id="supplyNote"></p>
@@ -104,6 +135,11 @@
       <button id="plus" aria-label="Higher">+</button>
     </div>
     <div class="bar"><i id="targetBar"></i></div>
+    <button id="setBtn" class="btn ghost hidden" style="margin-top:14px">Set</button>
+  </section>
+
+  <section id="limitCard" class="card hidden">
+    <div class="row"><div><div class="sub">Switches off by itself</div><b id="limitText"></b><div class="note" id="limitNote"></div></div><button id="limitBtn" class="btn ghost">Change</button></div>
   </section>
 
   <section class="card grid">
@@ -120,18 +156,23 @@
       <label>Ask before turning on <select id="confirmOn"><option value="1">Yes</option><option value="0">No</option></select></label>
       <p class="note" id="nameNote">Bluetooth name: connect once and it shows here.</p>
       <p class="note" id="formatNote">Command format: not detected yet.</p>
+      <div id="boxes"></div>
+      <label>Box at home <span style="display:flex;gap:8px"><input id="boxNew" placeholder="Address" autocapitalize="none" autocomplete="off" spellcheck="false" style="width:150px"><button id="boxAdd" class="btn ghost small">Add</button></span></label>
+      <p class="note">With the Diesel Heater app on a computer at home, this page goes over Wi-Fi first. The easy way: open that app on this phone and tap <b>Open the phone page</b> in its settings.</p>
       <button id="disconnectBtn" class="btn ghost hidden">Disconnect</button>
       <p class="note">Bluetooth log</p>
       <pre id="log"></pre>
     </details>
   </section>
 
-  <p class="note">This page only turns the heater on or off and sets its level or temperature. Fuel pump, altitude and calibration settings are left alone, and the heater's own safety shutdowns stay in charge. Keep the exhaust outside and a CO alarm nearby.</p>
+  <p class="note full">This page only turns the heater on or off and sets its level or temperature. Fuel pump, altitude and calibration settings are left alone, and the heater's own safety shutdowns stay in charge. Keep the exhaust outside and a CO alarm nearby.</p>
 </main>
+<dialog id="sheet"></dialog>
 
 <script type="module">
 import { SERVICE_UUID, CHAR_UUID, OTHER_SERVICES, MODE, LIMITS, STEP_NAMES, errorName, supplyWarning,
   commands, parseStatus, toHex, clamp } from "./protocol.js";
+import { BRIDGE_SERVICE, BRIDGE_CHAR, OP, bridgeOrder, Pieces, Box, boxAddress, mayAsk, fromHex, pickHouse } from "./ways.js";
 
 const $ = (id) => document.getElementById(id);
 const store = { get: (k, d) => localStorage.getItem("heater." + k) ?? d, set: (k, v) => localStorage.setItem("heater." + k, v) };
@@ -143,6 +184,10 @@ $("unit").onchange = () => { store.set("unit", $("unit").value); render(); };
 $("confirmOn").onchange = () => store.set("confirmOn", $("confirmOn").value);
 
 let device = null, chr = null, poll = null, state = null, lastSeen = 0;
+let way = "", boxes = [], box = null, home = null, house = "", missed = 0, blocked = false, looking = false, wifiBack = 0, tick = 0;
+let br = null, answered = null, waitingOff = null, sending = false, modePicked = 0;
+const known = new Map();
+try { boxes = JSON.parse(store.get("boxes", "[]")).filter((b) => boxAddress(b?.address)); } catch { /* start with none */ }
 let uiMode = Number(store.get("mode", MODE.LEVEL));
 let pendingTarget = null, sendTimer = null, queue = Promise.resolve();
 
@@ -158,7 +203,7 @@ const showTemp = (c) => c === undefined || c === null ? "--" :
 
 function setConn(text, cls) { $("conn").textContent = text; $("conn").className = "pill " + (cls || ""); }
 
-if (!navigator.bluetooth) { $("unsupported").classList.remove("hidden"); $("connectBtn").disabled = true; }
+if (!navigator.bluetooth) { $("unsupported").classList.toggle("hidden", boxes.length > 0); $("connectBtn").disabled = true; }
 
 function send(bytes, label) {
   queue = queue.then(async () => {
@@ -186,16 +231,21 @@ function onNotify(ev) {
 async function connect() {
   try {
     setConn("Searching…", "warn");
+    if (device?.gatt?.connected) device.gatt.disconnect();
     device = await navigator.bluetooth.requestDevice({
       acceptAllDevices: true,
-      optionalServices: [SERVICE_UUID, ...Object.keys(OTHER_SERVICES)],
+      optionalServices: [SERVICE_UUID, BRIDGE_SERVICE, ...Object.keys(OTHER_SERVICES)],
     });
     device.addEventListener("gattserverdisconnected", onDisconnected);
     setConn("Connecting…", "warn");
     const server = await device.gatt.connect();
-    let service;
+    let service, bridge = null;
     try { service = await server.getPrimaryService(SERVICE_UUID); }
     catch {
+      try { bridge = await server.getPrimaryService(BRIDGE_SERVICE); } catch { /* not the bridge either */ }
+    }
+    if (bridge) { await startBridge(bridge); return; }
+    if (!service) {
       for (const [uuid, name] of Object.entries(OTHER_SERVICES)) {
         try { await server.getPrimaryService(uuid); throw new Error("This heater uses the " + name + " format, which this page doesn't support yet."); }
         catch (e) { if (e.message.startsWith("This heater")) throw e; }
@@ -205,20 +255,21 @@ async function connect() {
     chr = await service.getCharacteristic(CHAR_UUID);
     await chr.startNotifications();
     chr.addEventListener("characteristicvaluechanged", onNotify);
-    setConn("Connected", "ok");
+    setWay("bt");
+    setConn("Bluetooth", "ok");
     store.set("name", device.name || "(no name)"); showName();
     log("Connected to " + (device.name || "a heater with no name"));
     $("connectCard").classList.add("hidden");
     $("disconnectBtn").classList.remove("hidden");
-    $("powerBtn").disabled = false;
     await send(commands.status(pin()), "status");
+    sendWaitingOff();
     poll = setInterval(() => {
       send(commands.status(pin()), "status");
       if (lastSeen && Date.now() - lastSeen > 8000) setConn("No reply: check the PIN", "warn");
-      else if (lastSeen) setConn("Connected", "ok");
+      else if (lastSeen) setConn("Bluetooth", "ok");
     }, 2500);
   } catch (e) {
-    setConn("Not connected", "bad");
+    setConn("Not connected", "bad"); render();
     if (e.name !== "NotFoundError") alert(e.message);
     log("! " + e.message);
     if (device?.gatt?.connected) device.gatt.disconnect();
@@ -226,19 +277,19 @@ async function connect() {
 }
 
 function onDisconnected() {
-  clearInterval(poll); poll = null; chr = null; state = null; lastSeen = 0;
+  clearInterval(poll); poll = null; chr = null; state = null; lastSeen = 0; br = null; pendingTarget = null; clearTimeout(sendTimer);
   setConn("Disconnected", "bad");
-  $("connectCard").classList.remove("hidden");
   $("disconnectBtn").classList.add("hidden");
-  $("powerBtn").disabled = true;
-  render();
+  setWay(boxes.length ? "wifi" : "");
 }
 
 $("connectBtn").onclick = connect;
 $("disconnectBtn").onclick = () => device?.gatt?.disconnect();
 
 $("powerBtn").onclick = async () => {
+  if (way === "wifi") return wifiPower();
   if (!state) return;
+  if (way === "bridge") return isOn() ? switchOff() : startSheet();
   if (state.on) { await send(commands.off(pin()), "turn off"); }
   else {
     if ($("confirmOn").value === "1" &&
@@ -257,8 +308,9 @@ function currentTarget() {
 }
 
 function setMode(m) {
-  uiMode = m; store.set("mode", m); pendingTarget = null;
-  if (chr) {
+  uiMode = m; store.set("mode", m); pendingTarget = null; modePicked = way === "wifi" ? m : 0;
+  if (way === "bridge") bridgeSend(OP.MODE, m);
+  else if (way === "bt" && chr) {
     send(commands.mode(m, pin()), m === MODE.LEVEL ? "level mode" : "temperature mode");
     send(commands.status(pin()), "status");
   }
@@ -277,8 +329,14 @@ function nudge(dir) {
   } else t = clamp(t + dir, LIMITS.minTempC, LIMITS.maxTempC);
   pendingTarget = t; render();
   clearTimeout(sendTimer);
+  if (way === "wifi") return;                    // there the Set button sends it, with the PIN
   sendTimer = setTimeout(async () => {
     if (!chr) { pendingTarget = null; render(); return; }
+    if (way === "bridge") {
+      if (state && state.mode !== uiMode) await bridgeSend(OP.MODE, uiMode);
+      await bridgeSend(OP.TARGET, uiMode === MODE.LEVEL ? clamp(t, LIMITS.minLevel, maxLevel()) : state?.tempUnit === 1 ? Math.round(t * 9 / 5 + 32) : clamp(t, LIMITS.minTempC, LIMITS.maxTempC));
+      pendingTarget = null; render(); return;
+    }
     if (state && state.mode !== uiMode) await send(commands.mode(uiMode, pin()), "mode");
     if (uiMode === MODE.LEVEL) await send(commands.level(t, pin(), maxLevel()), "level " + t);
     else await send(commands.tempC(t, pin(), state?.tempUnit || 0), "temperature " + t + "°C");
@@ -290,7 +348,7 @@ $("minus").onclick = () => nudge(-1);
 $("plus").onclick = () => nudge(1);
 
 function render() {
-  if (state && (state.mode === MODE.LEVEL || state.mode === MODE.TEMPERATURE) && pendingTarget === null) {
+  if (state && (state.mode === MODE.LEVEL || state.mode === MODE.TEMPERATURE) && pendingTarget === null && !modePicked) {
     uiMode = state.mode;
   }
   $("modeLevel").classList.toggle("active", uiMode === MODE.LEVEL);
@@ -312,7 +370,12 @@ function render() {
   const p = $("powerBtn");
   p.classList.toggle("on", !!state?.on);
   p.textContent = state?.on ? "ON" : "OFF";
-  $("stateText").textContent = !state ? (chr ? "Waiting for the heater…" : "Not connected")
+  p.disabled = !(way === "wifi" ? box && live() && home?.heater?.has_heater : chr) || sending;
+  $("setBtn").classList.toggle("hidden", !(way === "wifi" && (pendingTarget !== null || modePicked)));
+  $("setBtn").disabled = !live() || !state || sending;
+  $("offCard").classList.toggle("hidden", !waitingOff);
+  renderWay();
+  $("stateText").textContent = !state ? (way === "wifi" ? (live() ? "The box can't read the heater" : "No answer yet") : chr ? "Waiting for the heater…" : "Not connected")
     : (state.on ? (STEP_NAMES[state.step] || "Running") : (state.step === 4 ? "Cooling down" : "Off"));
   const err = state?.error;
   $("errorCard").classList.toggle("hidden", !err);
@@ -324,7 +387,262 @@ function render() {
     $("supplyText").textContent = low.text; $("supplyNote").textContent = low.note;
   }
 }
+
+// --- which way ----------------------------------------------------------------------------------------
+// "wifi" through the box at home, "bridge" by Bluetooth through the bridge at the heater, "bt" by Bluetooth straight to it, or "".
+function setWay(w) {
+  if (w !== way) { way = w; state = null; pendingTarget = null; modePicked = 0; if (w === "wifi") { missed = missed || 0; look(); } }
+  render();
+}
+const isOn = () => !!state && (state.on || [1, 2, 3].includes(state.step));
+const live = () => missed < 2 && !!home;
+const span = (m) => m < 60 ? m + " min" : m / 60 + (m === 60 ? " hour" : " hours");
+const left = (s) => s < 90 ? "in " + Math.max(1, Math.round(s)) + " s" : s < 5400 ? "in " + Math.round(s / 60) + " min" : "in " + Math.floor(s / 3600) + " h " + Math.round(s % 3600 / 60) + " min";
+
+function renderWay() {
+  const h = home?.heater, where = home?.house_name ? " in " + home.house_name : "";
+  let title = "", text = "", button = "", go = null;
+  if (way === "wifi") {
+    if (blocked) [title, text] = ["Chrome isn't allowed to reach the box", "Tap the icon to the left of the page's address, then Permissions, and allow the local network. Bluetooth works without it."];
+    else if (missed < 2 && !home) [title, text] = ["Looking for the box over Wi-Fi", "If Chrome asks whether this page may reach devices on your network, allow it."];
+    else if (!live()) [title, text] = ["Wi-Fi isn't getting through", "The box doesn't answer. Stand near the heater and use Bluetooth. This page keeps trying Wi-Fi."];
+    else if (!h) [title, text] = ["That house's box doesn't answer", "It was last heard some time ago."];
+    else if (!h.has_heater) [title, text] = ["The box has no heater yet", "Choose it in the Diesel Heater app on the box."];
+    else if (h.lent_for) [title, text] = ["The box let go of the heater", "It's free for a phone for " + Math.ceil(h.lent_for / 60) + " min. Connect by Bluetooth."];
+    else if (!h.fresh) [title, text] = ["The box can't reach the heater" + where, (h.note || "It keeps trying.") + " Near the heater, Bluetooth may still work."];
+    else [title, text] = ["Over Wi-Fi", "Through the box" + where + (h.way === "bridge" ? " and the bridge at the heater." : h.spare ? ". The bridge doesn't answer, so the box uses its own Bluetooth." : ".")];
+  } else if (way === "bridge") {
+    title = "By Bluetooth, through the bridge";
+    text = br?.connected === false ? "The bridge is looking for the heater." : "The bridge at the heater keeps the time limit, also when you walk away.";
+  } else if (way === "bt") {
+    title = "By Bluetooth, straight to the heater";
+    text = "Nothing else can reach the heater until you disconnect.";
+    if (boxes.length && wifiBack > 1) { text = "Wi-Fi works again."; button = "Go back to Wi-Fi"; go = () => device?.gatt?.disconnect(); }
+  }
+  $("wayCard").classList.toggle("hidden", !title);
+  $("wayTitle").textContent = title; $("wayText").textContent = text;
+  $("wayBtn").classList.toggle("hidden", !button); $("wayBtn").textContent = button; $("wayBtn").onclick = go;
+  const needBluetooth = way === "" || way === "wifi" && (blocked || missed > 1 || !home || (!h || h.has_heater && !h.fresh));
+  $("connectCard").classList.toggle("hidden", !needBluetooth);
+  $("connectBtn").textContent = way === "wifi" ? "Connect by Bluetooth" : "Connect to heater";
+  if (way === "wifi") {
+    if (blocked || missed > 1) setConn("No Wi-Fi", "bad"); else if (!home) setConn("Looking…", "warn"); else setConn(h?.fresh ? "Wi-Fi" : "Heater not reached", h?.fresh ? "ok" : "warn");
+  }
+  let limit = null, note = "", change = null;
+  if (way === "wifi" && live() && h?.fresh && (isOn() || h.run)) {
+    limit = h.run ? (h.run.stop || h.run.overdue ? "Switching off now" : "Off " + left(h.run.ends - home.time)) : "No time limit";
+    note = h.run ? (h.way === "bridge" ? "The box and the bridge each keep this time." : "The box keeps this time.") : "It stays on until someone switches it off.";
+    change = () => limitSheet();
+  } else if (way === "bridge" && isOn() && br) {
+    limit = br.offWanted ? "Switching off now" : br.timed ? "Off " + left(br.left) : "No time limit";
+    note = "The bridge keeps this time."; change = () => limitSheet();
+  } else if (way === "bt" && isOn()) { limit = "No time limit this way"; note = "Straight to the heater, it stays on until someone switches it off."; }
+  $("limitCard").classList.toggle("hidden", !limit);
+  $("limitText").textContent = limit || ""; $("limitNote").textContent = note; $("limitBtn").classList.toggle("hidden", !change); $("limitBtn").onclick = change;
+}
+
+// --- over Wi-Fi ---------------------------------------------------------------------------------------
+function keepBoxes() { store.set("boxes", JSON.stringify(boxes)); drawBoxes(); }
+function drawBoxes() {
+  $("boxes").replaceChildren(...boxes.map((b) => {
+    const row = document.createElement("div"), name = document.createElement("span"), gone = document.createElement("button");
+    row.className = "row"; row.style.marginTop = "10px"; name.className = "sub"; name.textContent = (b.name ? b.name + ": " : "") + b.address;
+    gone.className = "btn ghost small"; gone.textContent = "Remove";
+    gone.onclick = () => { boxes = boxes.filter((x) => x !== b); if (box?.address === b.address) { box = null; home = null; } keepBoxes(); if (!boxes.length && way === "wifi") setWay(""); };
+    row.append(name, gone); return row;
+  }));
+}
+function addBox(text) {
+  const address = boxAddress(text);
+  if (!address) return false;
+  boxes = [{ address, name: boxes.find((b) => b.address === address)?.name || "" }, ...boxes.filter((b) => b.address !== address)].slice(0, 8);
+  box = null; home = null; missed = 0; keepBoxes();
+  if (way === "" || way === "wifi") { way = ""; setWay("wifi"); }
+  return true;
+}
+$("boxAdd").onclick = () => { if (addBox($("boxNew").value)) $("boxNew").value = ""; else alert("That doesn't look like an address. It's what you see in the browser when the Diesel Heater app is open."); };
+
+// The last one that answered first; when it doesn't, all of them.
+async function askBoxes() {
+  const may = await mayAsk(), wait = may === "prompt" ? 60000 : may === "" && !home ? 15000 : 5000;
+  blocked = may === "denied" && boxes.every((b) => b.address.startsWith("http://"));
+  if (blocked) throw new Error("not allowed");
+  if (box) try { return [box, await box.status(house, wait)]; } catch { box = null; }
+  const got = await Promise.any(boxes.map(async (b) => { const x = known.get(b.address) || new Box(b.address); known.set(b.address, x); return [x, await x.status("", wait)]; }));
+  const picked = pickHouse(got[1], store.get("house", ""));
+  if (picked !== house) house = picked;
+  return got[1].house === house || !house ? got : [got[0], await got[0].status(house, wait)];
+}
+
+async function look() {
+  if (looking || !boxes.length) return;
+  looking = true;
+  try {
+    const [b, d] = await askBoxes();
+    box = b; home = d; missed = 0; blocked = false; wifiBack = Math.min(9, wifiBack + 1);
+    const row = boxes.find((x) => x.address === b.address);
+    if (row && d.house_name && d.here && row.name !== d.house_name) { row.name = d.house_name; keepBoxes(); }
+    if (way === "wifi") {
+      const res = d.heater?.fresh ? parseStatus(fromHex(d.heater.frame)) : null;
+      state = res && { ...res.state, format: res.format };
+      if (res) $("formatNote").textContent = "Command format: " + res.format + ".";
+      if (waitingOff && d.heater?.fresh && !isOn() && !d.heater.run) waitingOff = null;
+      else if (waitingOff && !sending) sendWaitingOff();
+    } else if (way === "bridge" && wifiBack > 1 && d.heater?.fresh && !sending && !$("sheet").open) {
+      log("Wi-Fi works again, so this page goes back to it");
+      device?.gatt?.disconnect();                // the bridge keeps the heater, so nothing is lost
+    }
+  } catch (e) {
+    missed++; wifiBack = 0; box = null;
+    if (missed === 2) log("! Wi-Fi: " + (e.errors?.[0]?.message || e.message));
+    if (missed > 1) { home = null; if (way === "wifi") state = null; }
+  } finally { looking = false; }
+  if (waitingOff && Date.now() > waitingOff.until) waitingOff = null;
+  render();
+}
+setInterval(() => {
+  if (document.hidden || !boxes.length) return;
+  tick++;
+  if (way === "wifi" || tick % 4 === 0) look();       // while it's on Bluetooth, only a look now and then
+}, 2500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) look(); });
+
+async function wifiPower() {
+  const h = home?.heater;
+  if (isOn() || h?.run || !state) { if (home.off_needs_pin) offSheet(); else switchOff(); }
+  else startSheet();
+}
+
+// --- off, which may be sent again until it's off --------------------------------------------------------
+async function switchOff(pinCode) {
+  waitingOff = { until: Date.now() + 300000, pin: pinCode };
+  return sendWaitingOff();
+}
+async function sendWaitingOff() {
+  if (!waitingOff || sending) return null;
+  sending = true; render();
+  let r = null;
+  try {
+    if (way === "bt" && chr) { await send(commands.off(pin()), "turn off"); await send(commands.status(pin()), "status"); r = { ok: true }; }
+    else if (way === "bridge" && chr) r = await bridgeSend(OP.OFF);
+    else if (way === "wifi" && box) r = await box.order({ do: "off", ...(waitingOff.pin ? { pin: waitingOff.pin } : {}) }, house);
+  } finally { sending = false; }
+  if (r?.ok || r?.pin) waitingOff = null;             // the box or the bridge has it now and sees to it, or it wants another PIN
+  if (r?.pin && !$("sheet").open) offSheet(r.text);
+  render(); if (way === "wifi") look();
+  return r;
+}
+
+// --- by Bluetooth, through the bridge --------------------------------------------------------------------
+async function startBridge(service) {
+  const pieces = new Pieces();
+  chr = await service.getCharacteristic(BRIDGE_CHAR);
+  await chr.startNotifications();
+  chr.addEventListener("characteristicvaluechanged", (ev) => {
+    const a = pieces.feed(new Uint8Array(ev.target.value.buffer));
+    if (!a) return;
+    if (a.wrongPin) setConn("No reply: check the PIN", "warn");
+    else if (a.frame) {
+      br = a; lastSeen = Date.now();
+      const res = a.fresh ? parseStatus(a.frame) : null;
+      state = res && { ...res.state, format: res.format };
+      if (res) $("formatNote").textContent = "Command format: " + res.format + ".";
+      setConn(a.connected ? "Bluetooth" : "Bridge looks for the heater", a.connected ? "ok" : "warn");
+    }
+    if (a.op !== OP.STATUS) { log("← " + a.text); answered?.(a); }
+    render();
+  });
+  $("disconnectBtn").classList.remove("hidden");
+  setWay("bridge"); setConn("Bluetooth", "ok");
+  log("Connected to the bridge");
+  await bridgeWrite(OP.STATUS);
+  poll = setInterval(() => { bridgeWrite(OP.STATUS); if (lastSeen && Date.now() - lastSeen > 8000) setConn("The bridge doesn't answer", "warn"); }, 2500);
+  sendWaitingOff();
+}
+function bridgeWrite(op, data) {
+  queue = queue.then(async () => {
+    if (!chr || way !== "bridge") throw new Error("Not connected");
+    await chr.writeValueWithResponse(bridgeOrder(op, pin(), data));
+  }).then(() => true, (e) => { log("! " + e.message); return false; });
+  return queue;
+}
+// One order, once. The answer says whether the bridge did it.
+async function bridgeSend(op, data) {
+  const lost = { ok: false, lost: true, text: "The bridge didn't answer, so it isn't clear whether that arrived. Check the readings before trying again." };
+  log("→ order " + op + " through the bridge");
+  let timer;
+  const wait = new Promise((done) => { answered = (a) => { if (a.op === op) done(a); }; timer = setTimeout(() => done(lost), 6000); });
+  const sent = await bridgeWrite(op, data), r = sent ? await wait : lost;
+  clearTimeout(timer); answered = null;
+  if (!r.ok && !(op === OP.OFF && r.result === 3) && !$("sheet").open && op !== OP.OFF) alert(r.text);
+  return op === OP.OFF && r.result === 3 ? { ...r, ok: true } : r;       // it isn't connected right now, and keeps the Off until it is
+}
+
+// --- the questions before something is sent ---------------------------------------------------------------
+function el(tag, at = {}, ...kids) { const e = Object.assign(document.createElement(tag), at); e.append(...kids.filter(Boolean)); return e; }
+function times(first, pick, none) {
+  let m = first; const box = el("div", { className: "times" });
+  const fill = () => box.replaceChildren(...[60, 120, 180, 360, 480, 720].map((t) => el("button", { type: "button", className: m === t ? "active" : "", onclick: () => { m = t; pick(m); fill(); } }, span(t))),
+    ...(none ? [el("button", { type: "button", className: "all" + (m === 0 ? " active" : ""), onclick: () => { m = 0; pick(0); fill(); } }, "Until someone switches it off")] : []));
+  fill(); return box;
+}
+function openSheet(title, kids, button, needPin, go, first = "") {
+  const say = el("p", { className: "say" }, first), code = el("input", { type: "password", inputMode: "numeric", autocomplete: "off", maxLength: 12 });
+  const yes = el("button", { type: "submit", className: "btn" }, button), form = el("form", {}, el("h2", {}, title), ...kids,
+    needPin && el("label", {}, "App Hub PIN" + (home?.house_name ? " of " + home.house_name : ""), code), say,
+    el("div", { className: "acts" }, yes, el("button", { type: "button", className: "btn ghost", onclick: () => $("sheet").close() }, "Cancel")));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (needPin && !code.value) { say.textContent = "Type the PIN first."; code.focus(); return; }
+    yes.disabled = true; say.textContent = "";
+    const r = await go(code.value); yes.disabled = false; code.value = "";
+    if (typeof r === "string") say.textContent = r;
+    else if (r?.ok) { pendingTarget = null; modePicked = 0; $("sheet").close(); }
+    else say.textContent = r?.text || "That didn't work.";
+    if (way === "wifi") look(); else render();
+  };
+  $("sheet").replaceChildren(form); if (!$("sheet").open) $("sheet").showModal();
+}
+async function wifiOrder(order) {
+  if (way !== "wifi" || !box) return "The Wi-Fi way is gone right now, so nothing was sent.";
+  sending = true; render();
+  try { return await box.order(order, house); } finally { sending = false; render(); }
+}
+function startSheet() {
+  const over = way, away = over === "wifi" && home.away, free = over === "wifi" && !away; let m = free ? 0 : 120;
+  const tick = el("input", { type: "checkbox" }), low = supplyWarning(state);
+  openSheet("Start the heater?", [
+    state.error && el("p", { className: "note", style: "color:var(--bad)" }, "It reports " + errorName(state.format, state.error) + "."),
+    low && el("p", { className: "note", style: "color:var(--warn)" }, low.text + ". Lighting pulls it down further."),
+    el("label", { className: "check" }, tick, "The exhaust goes outside and is clear, nothing touches the hot parts, there's fuel, and a carbon monoxide alarm is working there."),
+    el("p", { className: "sub" }, "Run for"), times(m, (x) => m = x, free),
+  ], "Start the heater", over === "wifi", async (code) => {
+    if (!tick.checked) return "Tick the box about the exhaust and the alarm first.";
+    if (way !== over) return "The way to the heater changed, so nothing was sent. Close this and look at the readings first.";
+    waitingOff = null;
+    return over === "bridge" ? bridgeSend(OP.ON, m * 60) : wifiOrder({ do: "on", minutes: m, checked: true, pin: code });
+  });
+}
+function limitSheet() {
+  let m = 60; const h = home?.heater, free = way === "wifi" && !home.away && !h?.last_start?.away;
+  openSheet("Switch off by itself", [el("p", { className: "sub" }, "From now, run for"), times(m, (x) => m = x, free)], "Set the time", way === "wifi",
+    (code) => way === "bridge" ? bridgeSend(OP.LIMIT, m * 60) : wifiOrder({ do: "limit", minutes: m, pin: code }));
+}
+function offSheet(first = "") {
+  openSheet("Switch off the heater?", [el("p", { className: "note" }, "It cools itself down for a few minutes. Leave its power connected until the fan stops.")], "Switch off", true, (code) => switchOff(code), first);
+}
+$("setBtn").onclick = () => {
+  const t = currentTarget(), level = uiMode === MODE.LEVEL;
+  openSheet("Set the heater to " + (level ? "level " + t : showTemp(t)) + "?", [], "Set", true, (code) => wifiOrder({ do: "target", kind: level ? "level" : "temperature", value: t, pin: code }));
+};
+
+// --- the start -----------------------------------------------------------------------------------------------
+drawBoxes();
+const given = new URLSearchParams(location.hash.slice(1)).get("box");
+if (given) { history.replaceState(null, "", location.pathname + location.search); addBox(given); }
+else if (boxes.length) setWay("wifi");
 render();
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch((e) => log("! " + e.message));
 </script>
 </body>
 </html>

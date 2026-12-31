@@ -1,4 +1,5 @@
-// Finds the heater by its address, connects, listens to FFE1 and writes to it. NimBLE, central only.
+// Finds the heater by its address, connects, listens to FFE1 and writes to it. For phones it's the other way round:
+// it announces itself, and they connect to it. NimBLE.
 #include "core.h"
 #include "link.h"
 #include "esp_log.h"
@@ -10,6 +11,8 @@
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
 #include <string.h>
 
 static const char *TAG = "heater";
@@ -185,18 +188,98 @@ static int on_gap(struct ble_gap_event *e, void *x) {
     return 0;
 }
 
+// --- phones ---------------------------------------------------------------------------------------------
+// b8d30001-6c1f-4f0a-9d6e-7a1c5e2f4a10, and ...0002 for the orders and answers
+#define ID(n) BLE_UUID128_INIT(0x10, 0x4A, 0x2F, 0x5E, 0x1C, 0x7A, 0x6E, 0x9D, 0x0A, 0x4F, 0x1F, 0x6C, n, 0x00, 0xD3, 0xB8)
+static const ble_uuid128_t PHONE_SVC = ID(1), PHONE_CHR = ID(2);
+#define PHONES 2
+static const char NAME[] = "Bridge to heater";
+static struct { uint16_t conn; volatile uint64_t heard; } phone[PHONES];
+static uint16_t phone_val;
+static QueueHandle_t phones;
+static volatile uint64_t clock_ms;
+
+static int on_phone(uint16_t h, uint16_t attr, struct ble_gatt_access_ctxt *x, void *y) {
+    if (x->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
+    phone_order_t o = {.who = h, .len = 0};
+    uint16_t n = OS_MBUF_PKTLEN(x->om);
+    if (!n || n > PHONE_IN) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    os_mbuf_copydata(x->om, 0, n, o.d);
+    o.len = n;
+    for (int i = 0; i < PHONES; i++) if (phone[i].conn == h) phone[i].heard = clock_ms;
+    return xQueueSend(phones, &o, 0) == pdTRUE ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static const struct ble_gatt_svc_def services[] = {
+    {.type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &PHONE_SVC.u, .characteristics = (struct ble_gatt_chr_def[]){
+        {.uuid = &PHONE_CHR.u, .access_cb = on_phone, .val_handle = &phone_val, .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY}, {0}}},
+    {0}};
+
+static int on_phone_gap(struct ble_gap_event *e, void *x) {
+    if (e->type == BLE_GAP_EVENT_CONNECT && !e->connect.status) {
+        for (int i = 0; i < PHONES; i++) if (phone[i].conn == BLE_HS_CONN_HANDLE_NONE) {
+            phone[i].heard = clock_ms;
+            phone[i].conn = e->connect.conn_handle;
+            ESP_LOGI(TAG, "a phone connected");
+            return 0;
+        }
+        ble_gap_terminate(e->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    if (e->type == BLE_GAP_EVENT_DISCONNECT)
+        for (int i = 0; i < PHONES; i++) if (phone[i].conn == e->disconnect.conn.conn_handle) phone[i].conn = BLE_HS_CONN_HANDLE_NONE;
+    return 0;
+}
+
+static void for_phones(bool heater, uint64_t now) {
+    static uint64_t tried;
+    clock_ms = now;
+    int busy = 0;
+    for (int i = 0; i < PHONES; i++) if (phone[i].conn != BLE_HS_CONN_HANDLE_NONE) {
+        busy++;
+        if (now - phone[i].heard > 60000) phone[i].heard = now, ble_gap_terminate(phone[i].conn, BLE_ERR_REM_USER_CONN_TERM);      // it went quiet: room for the next one
+    }
+    bool want = heater && busy < PHONES;
+    if (want == (bool)ble_gap_adv_active() || now - tried < 2000) return;
+    tried = now;
+    if (!want) { ble_gap_adv_stop(); return; }
+    struct ble_hs_adv_fields a = {.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP, .uuids128 = &PHONE_SVC, .num_uuids128 = 1, .uuids128_is_complete = 1},
+                             more = {.name = (const uint8_t *)NAME, .name_len = sizeof NAME - 1, .name_is_complete = 1};
+    struct ble_gap_adv_params how = {.conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN, .itvl_min = 480, .itvl_max = 560};      // three times a second
+    int rc = ble_gap_adv_set_fields(&a);
+    if (!rc) rc = ble_gap_adv_rsp_set_fields(&more);
+    if (!rc) rc = ble_gap_adv_start(own_type, NULL, BLE_HS_FOREVER, &how, on_phone_gap, NULL);
+    if (rc) ESP_LOGW(TAG, "couldn't announce itself to phones (%d)", rc);
+}
+
+bool link_phone(phone_order_t *o) { return xQueueReceive(phones, o, 0) == pdTRUE; }
+
+void link_phone_answer(uint16_t who, const uint8_t *d, int len) {
+    uint8_t p[PHONE_PIECE];
+    for (int i = 0, n; (n = phone_piece(d, len, i, p)); i++) {
+        struct os_mbuf *m = ble_hs_mbuf_from_flat(p, n);
+        if (!m || ble_gatts_notify_custom(who, phone_val, m)) return;       // the phone asks again
+    }
+}
+
 static void on_sync(void) {
     ble_hs_util_ensure_addr(0);
     ble_hs_id_infer_auto(0, &own_type);
     synced = true;
 }
-static void on_reset(int why) { ESP_LOGW(TAG, "Bluetooth started again (%d)", why); synced = false; finding = false; conn = BLE_HS_CONN_HANDLE_NONE; state = IDLE; tell(LINK_LOOKING); }
+static void on_reset(int why) { ESP_LOGW(TAG, "Bluetooth started again (%d)", why); synced = false; finding = false; conn = BLE_HS_CONN_HANDLE_NONE; for (int i = 0; i < PHONES; i++) phone[i].conn = BLE_HS_CONN_HANDLE_NONE; state = IDLE; tell(LINK_LOOKING); }
 static void host(void *x) { nimble_port_run(); nimble_port_freertos_deinit(); }
 
 void link_start(void) {
     events = xQueueCreate(24, sizeof(link_event_t));
     lock = xSemaphoreCreateMutex();
+    phones = xQueueCreate(6, sizeof(phone_order_t));
+    for (int i = 0; i < PHONES; i++) phone[i].conn = BLE_HS_CONN_HANDLE_NONE;
     ESP_ERROR_CHECK(nimble_port_init());
+    ble_svc_gap_init();
+    ble_svc_gatt_init();
+    ble_svc_gap_device_name_set(NAME);
+    ESP_ERROR_CHECK(ble_gatts_count_cfg(services));
+    ESP_ERROR_CHECK(ble_gatts_add_svcs(services));
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
     ble_att_set_preferred_mtu(247);
@@ -230,6 +313,8 @@ void link_run(bool want, const uint8_t addr[6], uint64_t now) {
     pace(now);
     if (state != was) was = state, since = now;
     if (!synced) return;
+    static const uint8_t none[6];
+    for_phones(memcmp(addr, none, 6) != 0, now);
     bool other = memcmp(target, addr, 6) != 0;
     if (wrong && state == IDLE) wrong = false, wrong_until = now + 120000;
     if (other) wrong_until = 0;

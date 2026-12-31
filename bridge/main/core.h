@@ -2,7 +2,7 @@
 //
 // The rules it keeps:
 // - Only four commands can be built: read status, set mode, on/off, and set level or temperature.
-// - It never starts the heater by itself. A start is one order from the paired box or one long press on the touch panel, sent once, never kept.
+// - It never starts the heater by itself. A start is one order from the paired box or one long press on the touch panel, or one from a phone that knows the heater's PIN, sent once, never kept.
 // - Off is kept until the heater itself says it's off, also over a restart.
 // - A time limit is kept here too, so the heater goes off when the box or the Wi-Fi is gone.
 #pragma once
@@ -44,7 +44,7 @@ typedef struct {
     uint8_t calm;                     // messages in a row without a flame
     uint8_t why, offs;                // why it last switched off, and how often it did so by itself
     bool screen;                      // it has a touch panel
-    uint8_t acts, act;                // how often something was done on the panel, and what it was last
+    uint8_t acts, act;                // how often something was done on the panel or by a phone, and what it was last
     uint64_t act_at;
     bool restored;                    // the time limit comes from before a restart, and the box hasn't been heard since
 } core_t;

@@ -440,7 +440,7 @@ class Heater:
         s = self.bridge.state
         if not s:
             return
-        if s["screen"] and [self.bridge.start.hex(), s["acts"]] != self.set.get("panel"):
+        if (s["screen"] or s["acts"]) and [self.bridge.start.hex(), s["acts"]] != self.set.get("panel"):
             self.from_panel(s)
         self.signal, self.signal_live = (s["signal"] or None, True) if s["link"] == "connected" else (self.signal, False)
         if s["seq"] != self.bridge_seq and s["frame"] and s["age"] < FRESH and s["address"] == (self.set.get("heater") or {}).get("address", "").upper():
@@ -456,12 +456,13 @@ class Heater:
         self.bridge_version = s["version"]
 
     def from_panel(self, s: dict):
-        """Somebody used the touch panel at the heater. The bridge has done it already, so this box takes over how things are now."""
+        """Somebody used the touch panel at the heater, or a phone that reached the bridge by Bluetooth. The bridge has done it already, so this box takes over how things are now."""
         self.set["panel"] = [self.bridge.start.hex(), s["acts"]]
         self.save()
         if not s["acts"]:
             return                                # it started again, and nobody has touched it since
-        now, act = time.time(), s["act"]
+        now, act = time.time(), s["act"] & ~br.BY_PHONE
+        at_the = "by a phone at the bridge" if s["act"] & br.BY_PHONE else "at the panel"
         at = now - s["act_age"]
         if s["off_wanted"]:
             self.set_run({"ends": at, "minutes": 0, "at": at, "from": "", "away": False, "stop": True})
@@ -478,8 +479,8 @@ class Heater:
             store.write("last-start.json", self.last_start)
         minutes = self.run.get("minutes")
         long = f" for {self.span(minutes)}" if minutes else ""
-        self.event({br.ON: f"Switched on at the panel{long}", br.OFF: "Switched off at the panel", br.LIMIT: f"The time was changed at the panel: it runs{long} from now",
-                    }.get(act, "The heat was changed at the panel"))
+        self.event({br.ON: f"Switched on {at_the}{long}", br.OFF: f"Switched off {at_the}", br.LIMIT: f"The time was changed {at_the}: it runs{long} from now",
+                    }.get(act, f"The heat was changed {at_the}"))
 
     async def bridge_update(self):
         new, s = br.newest(), self.bridge.state
@@ -833,7 +834,7 @@ class Heater:
             "stage": self.stage, "note": self.note, "has_heater": bool(me), "heater_name": me.get("name", ""),
             "reading": {**s, "step_text": p.STEPS.get(s["step"], "On" if s["on"] else "Off"), "fault_text": p.fault_text(s),
                         "burning": p.burning(s), "supply": p.supply(s)} if s else None,
-            "at": self.at or None, "fresh": self.fresh(), "connected": self.connected,
+            "frame": self.frame.hex() if s else "", "at": self.at or None, "fresh": self.fresh(), "connected": self.connected,
             "run": {**self.run, "overdue": self.overdue()} if self.run else None,
             "off_failed": self.off_failed > 0, "way": "bridge" if self.on_bridge else "bluetooth", "spare": self.spare,
             "last_start": self.last_start if s and s["on"] and self.last_start else None,

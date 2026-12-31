@@ -1,8 +1,8 @@
 {
  "version": "1.1.0",
  "chip": "esp32s3",
- "size": 975232,
- "sha256": "dcae061f572c47e9782eb798fef0650bdde4769d6341023cbac1afc926ccc0da",
+ "size": 982384,
+ "sha256": "8f48574ea093bcdbd97ff19dd76dec80a3ff6dc167ea31e4f34db8fcd5b839e2",
  "files": {
   "bootloader.bin": {
    "at": 0,
@@ -18,7 +18,7 @@
   },
   "bridge.bin": {
    "at": 131072,
-   "sha256": "dcae061f572c47e9782eb798fef0650bdde4769d6341023cbac1afc926ccc0da"
+   "sha256": "8f48574ea093bcdbd97ff19dd76dec80a3ff6dc167ea31e4f34db8fcd5b839e2"
   }
  }
 }

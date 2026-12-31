@@ -28,7 +28,8 @@
   .hero { display:flex; align-items:center; justify-content:space-between; gap:18px; }
   .big { font-size:64px; line-height:1.05; font-weight:680; letter-spacing:-2px; }
   .state { font-size:19px; font-weight:600; margin-top:4px; } .muted { color:var(--muted); font-size:14px; }
-  button { min-height:44px; border:1px solid var(--line); border-radius:12px; background:var(--card2); color:var(--text); font:inherit; padding:0 16px; cursor:pointer; }
+  a.button { display:inline-flex; align-items:center; text-decoration:none; flex:none; white-space:nowrap; }
+  button, a.button { min-height:44px; border:1px solid var(--line); border-radius:12px; background:var(--card2); color:var(--text); font:inherit; padding:0 16px; cursor:pointer; }
   button:disabled { opacity:.42; cursor:default; } button:focus-visible, input:focus-visible { outline:3px solid var(--cool); outline-offset:2px; }
   .power { width:124px; height:124px; border-radius:50%; font-size:17px; font-weight:700; padding:0; flex:none; border-width:2px; }
   .power.on { background:radial-gradient(circle at 30% 30%,var(--hot2),var(--hot)); color:#1a0e05; border-color:transparent; box-shadow:0 0 34px rgba(255,122,47,.45); }
@@ -136,6 +137,7 @@ function draw() {
     if (s && s.supply[0]) bar(s.supply[0], s.supply[1]);
     if (h.last_start && h.last_start.away) bar("away", "Started " + (h.last_start.from ? "from " + h.last_start.from : "from away") + " at " + day(h.last_start.at) + ".");
     if (h.bluetooth.problem && (h.has_heater || !d.houses.some(x => x.heater))) bar("bad", h.bluetooth.problem + (h.bluetooth.choices.length ? " Plug it back in, or pick another one under Bluetooth." : ""));
+    else if (h.spare && h.fresh) bar("", "The Wi-Fi bridge doesn't answer, so the box uses its own Bluetooth for now. It goes back by itself.");
     else if (h.note) bar("warn", h.note);
     if (h.lent_for) bar("", "The box let go of the heater so a phone can connect. It takes over again in " + Math.ceil(h.lent_for / 60) + " min. ", el("button", {on: () => act("Take the heater back", {do: "lend", yes: false}), disabled: !d.hub || !live}, "Take it back now"));
     if (live && !d.hub && d.here) bar("warn", "The App Hub on this box isn't answering. " + (d.off_needs_pin ? "You can look, but the buttons are off." : "You can look and switch the heater off. The other buttons wait for the hub."));
@@ -223,6 +225,7 @@ function drawSettings(h, live) {
     ...(h.has_heater ? [
       row("Use the heater from a phone", "The heater talks to one device at a time. The box lets go for 10 minutes.", el("button", {disabled: off || !!h.run || !!h.lent_for, on: () => act("Let go of the heater for 10 minutes", {do: "lend", yes: true})}, "Let go")),
       row("The heater's own PIN", "1234 unless you changed it at the heater", el("button", {disabled: off, on: () => act("Change the heater's PIN here", {do: "heater_pin"}, null, "This is the four-digit PIN of the heater itself, not the App Hub's.", true)}, "Change")),
+      d.phone_page ? row("For when the Wi-Fi is down", "This page for your phone also works by Bluetooth. Open it once from here, so it knows this box.", el("a", {class: "button", href: d.phone_page + "#box=" + encodeURIComponent(location.origin)}, "Open the phone page")) : "",
       row("Forget this heater", h.heater_name || "", el("button", {disabled: off || !!h.run, on: () => act("Forget this heater", {do: "forget"})}, "Forget"))] : []));
 }
 
