@@ -2,7 +2,7 @@
 
 import os
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 APP_ID = "diesel-heater"
 NAME = "Diesel Heater"
 # The page for a phone, which can use Bluetooth when the Wi-Fi is down. It's the only website that may talk to this app.

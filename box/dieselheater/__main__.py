@@ -87,6 +87,7 @@ def check() -> int:
     if b["bridge"]:
         w = b["bridge"]
         print(f"  Wi-Fi bridge:       {'answers, version ' + w['version'] if w['answers'] else 'NOT answering'}{', Wi-Fi ' + str(w['wifi']) + ' dBm' if w['wifi'] else ''}{', update ' + w['update'] if w['update'] else ''}")
+    print(f"  Home networks:      {d['networks'] if d['networks'] is not None else 'CANNOT BE READ, so a bridge is not found and Off always asks for the PIN'}")
     print(f"  App Hub:            {'found' if d['hub'] else 'not found, so buttons are off'}")
     print(f"  Heater:             {'set up' if h['has_heater'] else 'none chosen yet'}, {h['stage']}{'. ' + h['note'] if h['note'] else ''}")
     if b["signal"]:

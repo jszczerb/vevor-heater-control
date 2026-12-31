@@ -41,6 +41,7 @@ class Heater:
         self.panel_told: tuple = (b"", None, -1e9)        # what the panel was told last, and when
         self.spare = False                                # the bridge is silent, so this box uses its own Bluetooth for now
         self.spare_at, self.steady = -1e9, 4              # since when, and how many answers in a row bring it back
+        self.standin = ""                                 # the adapter that takes over in a timed run when the chosen one is gone
         self.panel_at = -1e9                              # when it was last used
         self.bridge_free = False                          # it was told to leave the heater alone
         self.set = store.read("settings.json", {})        # adapter, heater (address, name), heater_pin
@@ -153,8 +154,17 @@ class Heater:
         want = self.set.get("adapter", {})
         self.adapter, self.adapter_problem = bluez.choose(self.adapters(), want)
         if not self.adapter:
-            self.stage = "no_adapter"
-            return False
+            own = self.own() if self.run else None        # a time limit is on: switching it off matters more than which adapter does it
+            if not own:
+                self.stage, self.standin = "no_adapter", ""
+                return False
+            if self.standin != own["address"]:
+                self.standin = own["address"]
+                self.event(f"The chosen Bluetooth adapter is gone during a timed run, so the box uses {bluez.label(own)} until the heater is off", "warn")
+            self.adapter = own
+            self.adapter_problem += f" Until the heater is off, the box uses {bluez.label(own)}."
+            return True
+        self.standin = ""
         if self.spare and self.on_bridge:                 # only for now, so it isn't saved
             own = self.own()
             if own:
@@ -281,6 +291,8 @@ class Heater:
         if self.spare and path != "bridge":
             return (self.own() or {}).get("path") == path
         now, _ = bluez.choose(self.adapters(), self.set.get("adapter", {}))
+        if not now and self.run and path != "bridge":     # the stand-in of a timed run
+            now = self.own()
         return bool((self.bt.up or path == "bridge") and now and now["path"] == path)
 
     def services(self, dev: str) -> list[str]:
@@ -617,7 +629,8 @@ class Heater:
             raise No("The heater is running on a time limit, and this box has to stay connected to switch it off. Switch it off first.")
 
     async def use_adapter(self, address: str):
-        self.not_while_timed()
+        if self.connected and self.fresh():               # with no connection, another adapter may be the only way to switch it off
+            self.not_while_timed()
         a = next((a for a in self.adapters() if a["address"] == address), None)
         if address and not a:
             raise No("That adapter isn't there any more.")

@@ -297,6 +297,47 @@ class Adapters(Case):
         w.until(lambda: w.h()["connected"] and w.h()["fresh"])
 
 
+class GoneInATimedRun(Case):
+    def test_another_adapter_steps_in_until_the_heater_is_off(self):
+        w = self.world().set_up()
+        self.assertTrue(w.do("on", checked=True, minutes=60)["ok"])
+        w.fake(do="unplug", hci="hci1")
+        w.until(lambda: "built in" in w.h()["bluetooth"]["adapter"] and w.h()["fresh"] and w.h()["connected"], 60)
+        self.assertIn("isn't plugged in", w.h()["bluetooth"]["problem"])
+        self.assertTrue(any("gone during a timed run" in e["text"] for e in w.h()["events"]))
+        self.assertEqual(w.fake()["log"].count([3, 1]), 1, "changing over never starts it")
+        self.assertTrue(w.do("off")["ok"])
+        self.assertEqual(w.fake()["on"], 0)
+        w.until(lambda: not w.h()["run"] and w.h()["stage"] == "no_adapter", 40)      # then it's back to: say so, and don't fall back
+
+    def test_time_runs_out_with_the_adapter_gone(self):
+        w = self.world().set_up()
+        self.assertTrue(w.do("on", checked=True, minutes=60)["ok"])
+        w.app.kill()
+        w.app.wait()
+        run = json.loads((w.state / "run.json").read_text())
+        (w.state / "run.json").write_text(json.dumps({**run, "ends": time.time() + 8}))
+        w.fake(do="unplug", hci="hci1")
+        w.start_app()
+        w.until(lambda: w.fake()["on"] == 0, 70)
+
+    def test_the_person_can_pick_another_one_when_nothing_answers(self):
+        w = self.world(bridge=True)
+        w.until(lambda: w.h()["fresh"])
+        self.assertTrue(w.do("on", checked=True, minutes=60)["ok"])
+        built_in = next(c for c in w.h()["bluetooth"]["choices"] if "built in" in c["name"])
+        self.assertFalse(w.do("adapter", id=built_in["id"])["ok"], "not while it's connected and timed")
+        w.fake(do="heater", on=1, step=3)
+        w.fake(do="unreachable", yes=True)
+        w.bridge.on = False
+        w.until(lambda: not w.h()["connected"], 30)
+        self.assertTrue(w.do("adapter", id=built_in["id"])["ok"])
+        w.fake(do="unreachable", yes=False)
+        w.until(lambda: "built in" in w.h()["bluetooth"]["adapter"] and w.h()["connected"], 40)
+        self.assertTrue(w.do("off")["ok"])
+        self.assertEqual(w.fake()["on"], 0)
+
+
 class Driving(Case):
     def test_every_format(self):
         for style in ("AA55", "AA66", "AA55 encrypted", "AA66 encrypted"):
@@ -551,7 +592,13 @@ class WithBridge(Case):
         self.assertEqual((code, to), (200, page))
         self.assertEqual(json.loads(got)["phone_page"], page + "/vevor-heater-control/")
         self.assertIsNone(ask("GET", "/", page)[1])
-        self.assertTrue(json.loads(ask("POST", "/api/do", page, b'{"do":"on","checked":true}')[2])["pin"], "a start from the phone page needs the PIN too")
+        for order in ("on", "target", "limit", "take", "forget", "adapter", "lend", "heater_pin", "bridge_update"):
+            got = json.loads(ask("POST", "/api/do", page, json.dumps({"do": order, "checked": True, "minutes": 60, "kind": "level", "value": 3}).encode())[2])
+            self.assertTrue(got.get("pin"), f"{order} from the phone page needs the PIN too")
+        self.assertNotIn("pin", json.loads(ask("POST", "/api/do", page, b'{"do":"off"}')[2]), "Off is the exception, at home only")
+        for far in ({"Host": "evil.example.com"}, {"Host": socket.gethostname().split(".")[0] + ".evil.example"}, {"X-Forwarded-For": "100.99.1.2"}):
+            r = urllib.request.Request(f"http://127.0.0.1:{w.port}/api/do", b'{"do":"off"}', {"Origin": page, "X-Diesel-Heater": "1", "Content-Type": "application/json", **far})
+            self.assertTrue(json.loads(OPENER.open(r, timeout=60).read()).get("pin"), far)
 
     def test_off_reaches_it_the_other_way(self):
         w = self.world(bridge=True)

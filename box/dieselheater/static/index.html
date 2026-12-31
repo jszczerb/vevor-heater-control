@@ -213,8 +213,8 @@ function drawBluetooth(h, live) {
   }
   const others = b.choices.filter(c => !c.in_use);
   if (others.length || (!b.auto && !b.problem)) kids.push(el("p", {class: "muted", style: "margin:14px 0 4px"}, "Adapters measure differently, so compare them by the answers, not only by the signal."));
-  others.forEach(c => kids.push(el("div", {class: "row"}, el("div", {}, c.name, el("div", {class: "muted"}, c.links ? "Has " + c.links + " other connection" + (c.links > 1 ? "s" : "") : c.name.includes("Wi-Fi bridge") ? "Set up, not in use" : "Not used by this app")), el("button", {disabled: !live || !d.hub || !!h.run, on: () => act("Use the " + c.name, {do: "adapter", id: c.id})}, "Use this one"))));
-  if (!b.auto) kids.push(el("div", {class: "row"}, el("span", {}, "Pick automatically, a plugged-in adapter first"), el("button", {disabled: !live || !d.hub || !!h.run, on: () => act("Pick the adapter automatically", {do: "adapter", id: ""})}, "Automatic")));
+  others.forEach(c => kids.push(el("div", {class: "row"}, el("div", {}, c.name, el("div", {class: "muted"}, c.links ? "Has " + c.links + " other connection" + (c.links > 1 ? "s" : "") : c.name.includes("Wi-Fi bridge") ? "Set up, not in use" : "Not used by this app")), el("button", {disabled: !live || !d.hub || !!h.run && h.connected && h.fresh, on: () => act("Use the " + c.name, {do: "adapter", id: c.id})}, "Use this one"))));
+  if (!b.auto) kids.push(el("div", {class: "row"}, el("span", {}, "Pick automatically, a plugged-in adapter first"), el("button", {disabled: !live || !d.hub || !!h.run && h.connected && h.fresh, on: () => act("Pick the adapter automatically", {do: "adapter", id: ""})}, "Automatic")));
   $("btBody").replaceChildren(...kids);
 }
 
@@ -274,7 +274,7 @@ function startSheet() {
       : viaBridge(d.heater) ? "With a time, the box switches it off, and the bridge does if the box is gone. If both lose power, the heater keeps running until you stop it." : "With a time, the box switches it off. If the box loses power or Bluetooth, the heater keeps running until you stop it.")],
     "Start the heater", () => tick.checked ? {do: "on", minutes: m, checked: true} : "Tick the box about the exhaust and the alarm first.");
 }
-function stopSheet() { open("Switch off the diesel heater in " + place() + "?", [el("p", {class: "muted"}, "It cools itself down for a few minutes. Leave its power connected until the fan stops.")], "Switch off", () => ({do: "off"}), null, !d.off_needs_pin); }
+function stopSheet() { open("Switch off the diesel heater in " + place() + "?", [el("p", {class: "muted"}, "It cools itself down for a few minutes. Leave its power connected until the fan stops."), d.off_needs_pin ? el("p", {class: "muted"}, "The PIN is needed because this comes over Tailscale, from another house, or under another web address. On the house's own Wi-Fi, under the box's address there, Off needs none.") : ""], "Switch off", () => ({do: "off"}), null, !d.off_needs_pin); }
 function limitSheet() {
   const h = d.heater, none = !d.away && !(h.last_start && h.last_start.away); let m = 60;
   open("Switch off by itself", [el("div", {}, "From now, run for"), times(m, x => m = x, none)], "Set the time", () => ({do: "limit", minutes: m}));

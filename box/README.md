@@ -4,8 +4,8 @@ Looks after a Bluetooth diesel heater (the common "AirHeaterBLE" board in many V
 
 ## Install
 
-    tar xzf diesel-heater-1.3.0.tar.gz
-    sudo bash diesel-heater-1.3.0/install.sh
+    tar xzf diesel-heater-1.3.1.tar.gz
+    sudo bash diesel-heater-1.3.1/install.sh
 
 Ubuntu 22.04 or newer. It uses Ubuntu's own Bluetooth and Python packages, so on a normal desktop install nothing is downloaded. The page is on port 8440 (`/etc/default/diesel-heater`).
 
@@ -18,6 +18,7 @@ Disconnect every phone from the heater first, because it hides while something i
 - Adapters are told apart by their own address and by the USB maker and model behind them. Linux's `hci0` and `hci1` can swap at a restart, so they're never used to choose.
 - With no choice made, an adapter that's plugged in goes before one that's built in. The Bluetooth inside a computer is usually on USB too, and may even call itself removable, so the maker and model decide. One plugged in later takes over.
 - Once a plugged-in adapter has been used, the built-in one never quietly takes its place. If it's missing, the page says so and offers the others.
+- In a timed run it's different, because switching off matters more: if the chosen adapter goes missing, another one steps in until the heater is off, and the page says so.
 - The page shows the adapter in use, the heater's signal and how many questions the heater answered in the last 10 minutes. Two adapters measure signal differently, so the answers say more.
 - It only connects to the heater, only listens while it looks for it, and never resets an adapter. Another program can use the same adapter or a different one.
 
@@ -79,7 +80,7 @@ It can only build four commands: read status, set mode, on/off, and set level or
 
 ## Buttons, and other houses
 
-Looking needs nothing. Switching the heater off needs no PIN either on the network of the house where the heater is, and it works when the hub is down or locked after wrong PINs. From another house, over Tailscale, or under a web address that isn't a home name, Off needs the PIN. Anyone on the home Wi-Fi can switch the heat off, so keep that in mind where it keeps pipes from freezing.
+Looking needs nothing. Switching the heater off needs no PIN either on the network of the house where the heater is, and it works when the hub is down or locked after wrong PINs. At home means: from this box itself, or from an address in a network the box is on, and with the page open under a plain address, a name without dots, or one ending in .local, .lan, .home, .home.arpa, .internal or .localdomain. From another house, over Tailscale, through a proxy, from any other private address, or under another name, Off needs the PIN. That includes the box's own name in front of a router's or a website's ending, because anyone can make a name like that. Anyone on the home Wi-Fi can switch the heat off, so keep that in mind where it keeps pipes from freezing.
 
 Every other button needs the PIN of the App Hub on the box where the heater is, and without a hub those stay off. A start asks for the PIN every time, and asks about the exhaust and the alarm.
 
@@ -92,7 +93,7 @@ With an App Hub that knows more houses, the page has a house picker. The box you
 - `GET /health`: version, `level` (ok, warn, bad) and one sentence.
 - `GET /api/status`, `GET /api/status?house=ID`: everything on the page.
 - `POST /api/do` with `X-Diesel-Heater: 1` and JSON: `do` is `on`, `off`, `target`, `limit`, `look`, `take`, `forget`, `adapter`, `lend`, `heater_pin` or `bridge_update`.
-- Of all websites, only the phone page's own address (`PHONE_PAGE` in `dieselheater/__init__.py`) may read the status and send orders. The rules for the PIN are the same there.
+- Of all websites, only the phone page's own address (`PHONE_PAGE` in `dieselheater/__init__.py`) may read the status and send orders. The rules for the PIN are the same there. Without the PIN it can read the page's status, start a search for a heater when none is chosen, and switch the heater off from the home network. Everything else needs the PIN.
 
 ## Parts
 
@@ -105,6 +106,6 @@ With an App Hub that knows more houses, the page has a house picker. The box you
 | `dieselheater/panel.py` | The weather for a touch panel |
 | `dieselheater/houses.py` | The other houses, the PIN and the weather, through the App Hub |
 | `dieselheater/web.py`, `static/index.html` | The page and its API |
-| `tests/` | `bash tests/run.sh` runs the whole program against a pretend BlueZ, adapters, heater and hub |
+| `tests/` | `bash tests/run.sh` runs the whole program against a pretend BlueZ, adapters, heater and hub. `tests/installed.sh` installs it on a throwaway computer and checks that the service itself finds a bridge |
 
 Settings, the running time and recent events are in `/var/lib/diesel-heater`. Not affiliated with VEVOR. Use at your own risk.

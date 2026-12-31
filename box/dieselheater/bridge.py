@@ -69,8 +69,8 @@ def networks() -> list[ipaddress.IPv4Interface]:
     """The home networks this box is on. Tailscale and the inside networks of containers aren't."""
     out = []
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        for _, name in socket.if_nameindex():
-            if name == "lo" or name.startswith(("tailscale", "docker", "br-", "veth", "virbr", "tun", "wg", "zt")):
+        for name in sorted(os.listdir("/sys/class/net")):    # not socket.if_nameindex(): the service may not use netlink
+            if name == "lo" or name.startswith(("tailscale", "docker", "br-", "veth", "virbr", "tun", "wg", "zt", "ppp")):
                 continue
             try:
                 ask = struct.pack("256s", name.encode()[:15])

@@ -8,7 +8,6 @@ import concurrent.futures
 import ipaddress
 import json
 import logging
-import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import APP_ID, NAME, PHONE_PAGE, __version__
 from .bluez import BtError
-from .bridge import PROGRAM
+from .bridge import PROGRAM, networks
 from .heater import No
 
 log = logging.getLogger(__name__)
@@ -27,7 +26,8 @@ PASSED_ON = ("X-Forwarded-For", "Forwarded", "Tailscale-User-Login")
 
 
 def from_away(ip: str, headers) -> bool:
-    """Could this person be somewhere else? On the house's own network: no. Over Tailscale, or passed on: yes."""
+    """Could this person be somewhere else? On this box itself or a home network it's on: no. Anything else: yes, also a
+    private address of another network, Tailscale, something passed on, or when the box can't tell which networks it's on."""
     if any(headers.get(h) for h in PASSED_ON):
         return True
     try:
@@ -35,7 +35,19 @@ def from_away(ip: str, headers) -> bool:
     except ValueError:
         return True
     a = getattr(a, "ipv4_mapped", None) or a
-    return any(a in n for n in TAILNET if a.version == n.version) or not (a.is_private or a.is_loopback or a.is_link_local)
+    if a.is_loopback:
+        return False
+    if any(a in n for n in TAILNET if a.version == n.version):
+        return True
+    try:
+        return not any(a in n.network for n in networks())
+    except OSError:
+        log.exception("can't tell which networks this box is on")
+        return True
+
+
+# Endings that nobody can register on the internet. The box's own name in front of any other one proves nothing: anyone can make such a name.
+HOME_ENDINGS = ("local", "lan", "home", "home.arpa", "internal", "localdomain")
 
 
 def own_name(host: str) -> bool:
@@ -50,7 +62,7 @@ def own_name(host: str) -> bool:
         pass
     host = host.rstrip(".")
     first, _, rest = host.partition(".")
-    return bool(first) and (not rest or rest in ("local", "lan", "home", "home.arpa", "internal", "localdomain") or first == socket.gethostname().split(".")[0].lower())
+    return bool(first) and (not rest or rest in HOME_ENDINGS)
 
 
 def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> ThreadingHTTPServer:
@@ -103,6 +115,12 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
             log.exception("%s failed", what)
             return {"ok": False, "text": "Something went wrong. Check the readings before trying again."}
 
+    def seen() -> int | None:
+        try:
+            return len(networks())
+        except OSError:
+            return None
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version, server_version, sys_version, timeout = "HTTP/1.1", "DieselHeater", "", 65
 
@@ -148,7 +166,7 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
                         st["away"] = st["off_needs_pin"] = True
                     return self.send(200, {**st, "houses": houses.list(me["heater"]["has_heater"]), "hub": houses.hub, "phone_page": PHONE_PAGE})
                 if url.path == "/api/check" and self.client_address[0] in ("127.0.0.1", "::1"):
-                    return self.send(200, {**mine(False), "frame": heater.frame.hex(" "), "bluetooth_up": heater.bt.up})
+                    return self.send(200, {**mine(False), "frame": heater.frame.hex(" "), "bluetooth_up": heater.bt.up, "networks": seen()})
             except Exception:
                 log.exception("a page failed")
                 return self.send(500, {"ok": False, "text": "Something went wrong."})

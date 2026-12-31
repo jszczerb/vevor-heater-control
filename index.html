@@ -633,7 +633,7 @@ function limitSheet() {
     (code) => way === "bridge" ? bridgeSend(OP.LIMIT, m * 60) : wifiOrder({ do: "limit", minutes: m, pin: code }));
 }
 function offSheet(first = "") {
-  openSheet("Switch off the heater?", [el("p", { className: "note" }, "It cools itself down for a few minutes. Leave its power connected until the fan stops.")], "Switch off", true, (code) => switchOff(code), first);
+  openSheet("Switch off the heater?", [el("p", { className: "note" }, "It cools itself down for a few minutes. Leave its power connected until the fan stops."), el("p", { className: "note" }, "The PIN is needed because this goes over Tailscale or comes from another network. Under the box's address on the house's own Wi-Fi, Off needs none.")], "Switch off", true, (code) => switchOff(code), first);
 }
 $("setBtn").onclick = () => {
   const t = currentTarget(), level = uiMode === MODE.LEVEL;
