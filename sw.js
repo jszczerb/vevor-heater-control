@@ -1,5 +1,5 @@
 // Keeps this page on the phone, so it opens without internet. It only looks after its own few files and never a box or the heater.
-const KEEP = "heater-control-2";
+const KEEP = "heater-control-716229d7";
 const FILES = ["./", "index.html", "protocol.js", "ways.js", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(KEEP).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k.startsWith("heater-control-") && k !== KEEP).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

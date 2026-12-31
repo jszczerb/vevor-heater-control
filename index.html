@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
-  :root {
+  :root { color-scheme: dark;
     --bg: #0f1115; --card: #181b22; --card2: #20242d; --line: #2a2f3a;
     --text: #eef0f4; --muted: #9aa3b2; --hot: #ff7a2f; --hot2: #ffb36b;
     --ok: #3ccf8e; --warn: #f5c04a; --bad: #ff5d5d; --cool: #5aa9ff;
@@ -67,7 +67,7 @@
   .times button.active { border-color: var(--hot); color: var(--hot2); }
   .times .all { grid-column: 1 / -1; }
   label.check { justify-content: flex-start; align-items: flex-start; color: var(--text); font-size: 15px; }
-  label.check input { width: 22px; height: 22px; flex: none; }
+  label.check input { width: 22px; height: 22px; flex: none; accent-color: var(--hot); }
   .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
   .say { color: var(--bad); min-height: 1.4em; margin: 10px 0 0; font-size: 14px; }
   button:disabled { opacity: .45; }
@@ -369,7 +369,7 @@ function render() {
   $("running").textContent = state?.on && state.level ? "Level " + state.level : "--";
   const p = $("powerBtn");
   p.classList.toggle("on", !!state?.on);
-  p.textContent = state?.on ? "ON" : "OFF";
+  p.textContent = state?.on ? "ON" : !state && way === "wifi" && live() ? "Switch off" : "OFF";
   p.disabled = !(way === "wifi" ? box && live() && home?.heater?.has_heater : chr) || sending;
   $("setBtn").classList.toggle("hidden", !(way === "wifi" && (pendingTarget !== null || modePicked)));
   $("setBtn").disabled = !live() || !state || sending;
@@ -391,13 +391,13 @@ function render() {
 // --- which way ----------------------------------------------------------------------------------------
 // "wifi" through the box at home, "bridge" by Bluetooth through the bridge at the heater, "bt" by Bluetooth straight to it, or "".
 function setWay(w) {
-  if (w !== way) { way = w; state = null; pendingTarget = null; modePicked = 0; if (w === "wifi") { missed = missed || 0; look(); } }
+  if (w !== way) { way = w; state = null; pendingTarget = null; modePicked = 0; if (w === "wifi") { if (missed < 2) readHome(); look(); } }
   render();
 }
 const isOn = () => !!state && (state.on || [1, 2, 3].includes(state.step));
 const live = () => missed < 2 && !!home;
 const span = (m) => m < 60 ? m + " min" : m / 60 + (m === 60 ? " hour" : " hours");
-const left = (s) => s < 90 ? "in " + Math.max(1, Math.round(s)) + " s" : s < 5400 ? "in " + Math.round(s / 60) + " min" : "in " + Math.floor(s / 3600) + " h " + Math.round(s % 3600 / 60) + " min";
+const left = (s) => s < 90 ? "in " + Math.max(1, Math.round(s)) + " s" : s < 5400 ? "in " + Math.round(s / 60) + " min" : "in " + Math.floor(Math.round(s / 60) / 60) + " h " + Math.round(s / 60) % 60 + " min";
 
 function renderWay() {
   const h = home?.heater, where = home?.house_name ? " in " + home.house_name : "";
@@ -474,6 +474,12 @@ async function askBoxes() {
   return got[1].house === house || !house ? got : [got[0], await got[0].status(house, wait)];
 }
 
+function readHome() {
+  const res = home?.heater?.fresh ? parseStatus(fromHex(home.heater.frame)) : null;
+  state = res && { ...res.state, format: res.format };
+  if (res) $("formatNote").textContent = "Command format: " + res.format + ".";
+}
+
 async function look() {
   if (looking || !boxes.length) return;
   looking = true;
@@ -483,9 +489,7 @@ async function look() {
     const row = boxes.find((x) => x.address === b.address);
     if (row && d.house_name && d.here && row.name !== d.house_name) { row.name = d.house_name; keepBoxes(); }
     if (way === "wifi") {
-      const res = d.heater?.fresh ? parseStatus(fromHex(d.heater.frame)) : null;
-      state = res && { ...res.state, format: res.format };
-      if (res) $("formatNote").textContent = "Command format: " + res.format + ".";
+      readHome();
       if (waitingOff && d.heater?.fresh && !isOn() && !d.heater.run) waitingOff = null;
       else if (waitingOff && !sending) sendWaitingOff();
     } else if (way === "bridge" && wifiBack > 1 && d.heater?.fresh && !sending && !$("sheet").open) {
@@ -495,7 +499,7 @@ async function look() {
   } catch (e) {
     missed++; wifiBack = 0; box = null;
     if (missed === 2) log("! Wi-Fi: " + (e.errors?.[0]?.message || e.message));
-    if (missed > 1) { home = null; if (way === "wifi") state = null; }
+    if (missed > 1) { home = null; if (way === "wifi") { state = null; pendingTarget = null; modePicked = 0; } }
   } finally { looking = false; }
   if (waitingOff && Date.now() > waitingOff.until) waitingOff = null;
   render();
@@ -642,7 +646,7 @@ const given = new URLSearchParams(location.hash.slice(1)).get("box");
 if (given) { history.replaceState(null, "", location.pathname + location.search); addBox(given); }
 else if (boxes.length) setWay("wifi");
 render();
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch((e) => log("! " + e.message));
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch((e) => log("! " + e.message));
 </script>
 </body>
 </html>
