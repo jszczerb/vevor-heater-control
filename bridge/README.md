@@ -4,7 +4,7 @@ The program for a small ESP32-S3 board that talks Bluetooth to a diesel heater a
 
 Boards, both with 8 MB flash and one program for both:
 
-- PanelLan ZX2D80CE02S-V10, sold by AITRIP and others: 2.8 inch, 320 x 240, ST7789 screen on an 8-bit bus, FT5x06 or FT6336U touch. At its start the program looks for the touch chip and shows the panel when it finds one. If the picture is upside down, turn it under **About** on the panel.
+- PanelLan ZX2D80CE02S-V10, sold by AITRIP and others: 2.8 inch, 320 x 240, ST7789 screen on an 8-bit bus, FT5x06 or FT6336U touch. At its start the program looks for the touch chip and shows the panel when it finds one. If the picture is upside down, tap the top right corner, then **Turn picture around**.
 - Seeed Studio XIAO ESP32S3: no screen, just the light.
 
 Boards without Bluetooth LE and Wi-Fi together don't work: ESP32-S2, ESP8266, ESP32-H2.
