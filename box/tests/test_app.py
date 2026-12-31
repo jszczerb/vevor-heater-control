@@ -70,7 +70,7 @@ class World:
         World.n += 1
         self.dir = Path(tempfile.mkdtemp())
         self.sys = self.dir / "sys"
-        for hci, v, p, maker, product, removable in (("hci0", "0bda", "c821", "Realtek", "Bluetooth Radio", "fixed"),
+        for hci, v, p, maker, product, removable in (("hci0", "0bda", "c821", "Realtek", "Bluetooth Radio", "removable"),   # what a real mini PC says about its built-in one
                                                      ("hci1", "2357", "0604", "", "TP-Link UB500 Adapter", "removable")):
             self.usb(hci, v, p, maker, product, removable)
         sock = self.dir / "bus"

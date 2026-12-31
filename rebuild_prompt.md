@@ -1,6 +1,6 @@
 # Rebuild prompt: Heater Control (diesel heater: phone page and box version)
 
-Version this rebuilds: the phone page and box version 1.0.0, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
+Version this rebuilds: the phone page and box version 1.0.1, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
 Last updated: December 31, 2026.
 
 Paste everything below this line into a new Claude session to rebuild the app from scratch.
@@ -75,7 +75,7 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 ## Choosing the Bluetooth adapter
 
 - Identify an adapter by its own address and by the USB maker and product behind it in /sys. Never by hci number, because hci0 and hci1 can swap at a restart.
-- Built in or plugged in: known dongle makers and `removable` count as plugged in; chip makers found inside computers and `fixed` count as built in.
+- Built in or plugged in: the USB maker and model decide. Makers of chips inside computers (Intel, Realtek, MediaTek and others) count as built in, except their few dongle models (0bda:8771, for example); dongle makers (TP-Link, ASUS and others) count as plugged in. The kernel's `removable` word only settles makers in neither list, because a real mini PC says `removable` about its built-in Realtek. Keep a test for that.
 - Automatic choice: a plugged-in adapter goes before a built-in one, and one plugged in later takes over (not during a timed run).
 - Once a plugged-in adapter has been used, or the person chose one, never quietly fall back to another. Say plainly that it's missing and offer the others.
 - Show the adapter in use, the heater's signal, and the share of questions the heater answered in the last 10 minutes. Two adapters measure signal differently, so the answered share is the fair comparison.
@@ -84,7 +84,7 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 ## The heater
 
 - Same four commands and same status parsing as Part 1, and nothing else. A family other than FFE0 is recognised and never driven, because some toggle on and off with one command.
-- The person picks the heater from a list ("Look for the heater", one minute; unknown devices under "Everything else nearby"). Never pick one automatically: a neighbor's heater may use the same PIN 1234.
+- The person picks the heater from a list ("Look for the heater", one minute; unknown devices under "Everything else nearby"; when none looks like a heater, say that a phone may still be connected, because the heater hides then). Never pick one automatically: a neighbor's heater may use the same PIN 1234.
 - Read every few seconds, reconnect by itself, 0.25 s between commands.
 - Each change counts only when the heater's own status confirms it.
 - Off: remembered on disk and repeated until the heater says it's off, also when the connection is gone when it's pressed.

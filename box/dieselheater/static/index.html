@@ -188,10 +188,10 @@ function drawNone(h, live) {
   const open = !!box.querySelector("details[open]");
   box.replaceChildren(...[el("h2", {}, "No heater set up in " + place()),
     other ? el("div", {class: "acts", style: "margin-bottom:12px"}, el("button", {class: "go", on: () => { house = other.here ? "" : other.id; history.replaceState(null, "", house ? "?house=" + house : "/"); load(); }}, "Go to the heater in " + other.name)) : null,
-    el("p", {class: "muted"}, "Give the heater power, close the maker's app on every phone, then look for it. This only listens."),
+    el("p", {class: "muted"}, "Give the heater power. Close the maker's app, and tap Disconnect on the heater page, on every phone: the heater hides while something is connected to it. Then look for it. This only listens."),
     el("button", {class: other ? "" : "go", disabled: !live || !d.here || !!h.searching || !h.bluetooth.adapter && !h.bluetooth.choices.length, on: () => plainAct({do: "look"})}, h.searching ? "Listening, " + h.searching + " s left" : "Look for the heater"),
     ...likely.map(line),
-    list.length && !likely.length && !h.searching ? el("p", {}, "Nothing nearby calls itself a heater.") : null,
+    (list.length || h.looked) && !likely.length && !h.searching ? el("p", {role: "status"}, el("b", {}, "No heater found. "), "A phone may still be connected to it. Tap Disconnect there and close that page, check that the heater has power, then look again.") : null,
     rest.length ? el("details", {open}, el("summary", {}, "Everything else nearby (" + rest.length + ")"), ...rest.map(line)) : null].filter(Boolean));
 }
 

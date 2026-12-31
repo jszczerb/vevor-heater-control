@@ -10,7 +10,7 @@ from dieselheater import bluez, protocol as p  # noqa: E402
 from dieselheater.web import from_away  # noqa: E402
 
 DONGLE = {"address": "D1", "usb": "2357:0604", "external": True, "product": "TP-Link UB500", "hci": "hci1", "path": "/1"}
-CARD = {"address": "C1", "usb": "0bda:c821", "external": None, "product": "Realtek Bluetooth Radio", "hci": "hci0", "path": "/0"}
+CARD = {"address": "C1", "usb": "0bda:c821", "external": False, "product": "Realtek Bluetooth Radio", "hci": "hci0", "path": "/0"}
 
 
 class Language(unittest.TestCase):
@@ -72,6 +72,17 @@ class Choosing(unittest.TestCase):
         self.assertIsNone(self.pick([DONGLE], mine)[0])
         was_built_in = {"auto": True, "address": "C1", "usb": "0bda:c821", "external": False, "name": "x"}
         self.assertEqual(self.pick([CARD, DONGLE], was_built_in)[0], "D1", "a dongle added later")
+
+    def test_built_in_ones_that_call_themselves_removable(self):
+        for ids, word, is_it in (("0bda:c821", "removable", False), ("0bda:8771", "unknown", True), ("8087:0a2a", "removable", False), ("2357:0604", "fixed", True),
+                                 ("0e8d:7961", "removable", False), ("ffff:0001", "removable", True), ("ffff:0001", "fixed", False), ("ffff:0001", "unknown", None),
+                                 ("0bda:a728", "removable", True)):
+            self.assertIs(bluez.plugged_in(ids, word), is_it, (ids, word))
+
+    def test_after_version_1_0_0_took_the_built_in_one_for_a_dongle(self):
+        wrong = {"auto": True, "address": "C1", "usb": "0bda:c821", "external": True, "name": "Realtek Bluetooth Radio (plugged in)"}
+        self.assertEqual(self.pick([CARD, DONGLE], wrong)[0], "D1")
+        self.assertEqual(self.pick([DONGLE], wrong)[0], "D1")
 
 
 class Signal(unittest.TestCase):

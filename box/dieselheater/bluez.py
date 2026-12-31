@@ -23,8 +23,15 @@ SYS = Path(os.environ.get("HEATER_SYS", "/sys/class/bluetooth"))
 BLUEZ, PROPS, MANAGER = "org.bluez", "org.freedesktop.DBus.Properties", "org.freedesktop.DBus.ObjectManager"
 ADAPTER, DEVICE, CHAR = "org.bluez.Adapter1", "org.bluez.Device1", "org.bluez.GattCharacteristic1"
 KNOWN = {"2357:0604": "TP-Link UB500"}
-BUILT_IN_MAKERS = {"8087"}                       # Intel: always a card inside the computer
-DONGLE_MAKERS = {"2357", "0a12", "0b05", "050d", "2b89", "33fa"}   # TP-Link, CSR, ASUS, Belkin, Ugreen, Barrot
+# The Bluetooth inside a computer is nearly always on USB too, and the kernel's "removable" can't settle it: a real
+# mini PC says "removable" about its built-in Realtek. So the maker and model count first, and that word only for a
+# maker that's in neither list.
+INSIDE = {"8087", "0bda", "0e8d", "0489", "13d3", "04ca", "0cf3", "0a5c", "10ab", "105b", "0930", "044e", "413c", "05ac", "03f0", "04c5"}
+#         Intel, Realtek, MediaTek, Foxconn, IMC, Lite-On, Qualcomm, Broadcom, USI, Foxconn, Toshiba, Alps, Dell, Apple, HP, Fujitsu
+DONGLES = {"2357", "0a12", "0b05", "050d", "2b89", "33fa", "2550", "7392", "6655"}
+#          TP-Link, CSR, ASUS, Belkin, Ugreen, Barrot, then sellers of small Realtek dongles
+DONGLE_MODELS = {"0bda:8771", "0bda:8761", "0a5c:21e8"}               # chips made for dongles, sold under the chip maker's own number
+EITHER_MODELS = {"0bda:a725", "0bda:a728", "0bda:a729"}               # seen both ways, or not known well enough
 
 
 class BtError(Exception):
@@ -51,6 +58,15 @@ def plain(v):
     return int(v) if isinstance(v, int) else v
 
 
+def plugged_in(ids: str, removable: str = "") -> bool | None:
+    """True: a dongle. False: part of the computer. None: can't tell."""
+    if ids in DONGLE_MODELS or ids[:4] in DONGLES:
+        return True
+    if ids[:4] in INSIDE and ids not in EITHER_MODELS:
+        return False
+    return {"removable": True, "fixed": False}.get(removable)
+
+
 def usb(hci: str) -> dict:
     """What the adapter is, from the kernel: USB ids, maker and model, and whether it's plugged in or built in."""
     out = {"usb": "", "product": "", "external": None}
@@ -68,9 +84,7 @@ def usb(hci: str) -> dict:
             maker, words = read("idVendor"), [w for w in (read("manufacturer"), read("product")) if w]
             out["usb"] = f"{maker}:{read('idProduct')}"
             out["product"] = KNOWN.get(out["usb"]) or " ".join(words)
-            fixed = read("removable")
-            out["external"] = (False if maker in BUILT_IN_MAKERS else True if maker in DONGLE_MAKERS or fixed == "removable"
-                               else False if fixed == "fixed" else None)
+            out["external"] = plugged_in(out["usb"], read("removable"))
             return out
         if d == SYS or len(d.parts) <= 2:
             break
@@ -258,7 +272,8 @@ def choose(adapters: list[dict], want: dict) -> tuple[dict | None, str]:
         if same:
             better = [a for a in adapters if a["external"]] if want.get("auto") and not same["external"] else []
             return (better[0] if better else same), ""
-        if not want.get("auto") or want.get("external"):
+        # Version 1.0.0 could note a built-in one as plugged in, so what's known about the model goes first.
+        if not want.get("auto") or (want.get("external") and plugged_in(want.get("usb", "")) is not False):
             return None, f"{want.get('name') or 'The chosen adapter'} isn't plugged in, or Ubuntu doesn't see it."
     if not adapters:
         return None, "This box has no Bluetooth adapter that Ubuntu can see."

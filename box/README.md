@@ -4,19 +4,19 @@ Looks after a Bluetooth diesel heater (the common "AirHeaterBLE" board in many V
 
 ## Install
 
-    tar xzf diesel-heater-1.0.0.tar.gz
-    sudo bash diesel-heater-1.0.0/install.sh
+    tar xzf diesel-heater-1.0.1.tar.gz
+    sudo bash diesel-heater-1.0.1/install.sh
 
 Ubuntu 22.04 or newer. It uses Ubuntu's own Bluetooth and Python packages, so on a normal desktop install nothing is downloaded. The page is on port 8440 (`/etc/default/diesel-heater`).
 
-Then open the page, press **Look for the heater** and pick yours. The app never picks one by itself, because a neighbor may have the same heater with the same PIN.
+Disconnect every phone from the heater first, because it hides while something is connected to it. Then open the page, press **Look for the heater** and pick yours. The app never picks one by itself, because a neighbor may have the same heater with the same PIN.
 
 `diesel-heater check` prints how the adapter, the connection and the last message are, with no addresses or PINs.
 
 ## Which Bluetooth adapter
 
 - Adapters are told apart by their own address and by the USB maker and model behind them. Linux's `hci0` and `hci1` can swap at a restart, so they're never used to choose.
-- With no choice made, an adapter that's plugged in goes before one that's built in. One plugged in later takes over.
+- With no choice made, an adapter that's plugged in goes before one that's built in. The Bluetooth inside a computer is usually on USB too, and may even call itself removable, so the maker and model decide. One plugged in later takes over.
 - Once a plugged-in adapter has been used, the built-in one never quietly takes its place. If it's missing, the page says so and offers the others.
 - The page shows the adapter in use, the heater's signal and how many questions the heater answered in the last 10 minutes. Two adapters measure signal differently, so the answers say more.
 - It only connects to the heater, only listens while it looks for it, and never resets an adapter. Another program can use the same adapter or a different one.

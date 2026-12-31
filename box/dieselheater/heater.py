@@ -560,6 +560,7 @@ class Heater:
                 "choices": [{"id": x["address"], "name": bluez.label(x), "in_use": bool(a and x["path"] == a["path"]), "links": x["links"]}
                             for x in self.bt.adapters()]},
             "searching": max(0, round(self.search_until - now)) if self.search_until > now else 0,
+            "looked": 0 < self.search_until <= now,
             "nearby": sorted(self.nearby.values(), key=lambda d: (not d["likely"], not d["name"], -(d["signal"] or -999))) if not me else [],
             "events": self.events[::-1][:30], "run_times": RUN_TIMES}
 
