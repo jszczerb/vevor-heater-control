@@ -1,4 +1,5 @@
-"""The page and its small API. Looking is open on the home network; every button needs the App Hub's PIN."""
+"""The page and its small API. Looking is open on the home network; every button needs the App Hub's PIN,
+except Off on the network of the house where the heater is: stopping a flame has to work without a PIN and without a hub."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import concurrent.futures
 import ipaddress
 import json
 import logging
+import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,6 +37,21 @@ def from_away(ip: str, headers) -> bool:
     return any(a in n for n in TAILNET if a.version == n.version) or not (a.is_private or a.is_loopback or a.is_link_local)
 
 
+def own_name(host: str) -> bool:
+    """Is this page open under a name that only means something at home? A website can point its own name at a box in
+    somebody's house and then use that person's browser. The PIN stops that, so an Off without one needs this check."""
+    host = host.strip().lower()
+    host = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    try:
+        ipaddress.ip_address(host.split("%")[0])
+        return True
+    except ValueError:
+        pass
+    host = host.rstrip(".")
+    first, _, rest = host.partition(".")
+    return bool(first) and (not rest or rest in ("local", "lan", "home", "home.arpa", "internal", "localdomain") or first == socket.gethostname().split(".")[0].lower())
+
+
 def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> ThreadingHTTPServer:
     def in_loop(co, timeout=55):
         return asyncio.run_coroutine_threadsafe(co, loop).result(timeout)
@@ -42,11 +59,12 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
     async def now(what):
         return what()
 
-    def mine(away: bool) -> dict:
+    def mine(away: bool, own: bool = False) -> dict:
         return {"app": APP_ID, "version": __version__, "time": time.time(), "heater": in_loop(now(heater.status), 10), "here": True, "live": True,
-                "house": houses.here, "house_name": houses.name(houses.here), "hub": houses.hub, "away": away}
+                "house": houses.here, "house_name": houses.name(houses.here), "hub": houses.hub, "away": away,
+                "off_needs_pin": away or not own}
 
-    def do(order: dict, away: bool) -> dict:
+    def do(order: dict, away: bool, own: bool) -> dict:
         house = str(order.pop("house", "") or "")
         if house and house != houses.here:
             return houses.pass_on(house, order)
@@ -55,7 +73,7 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
         what = order.get("do")
         if what not in ("on", "off", "target", "limit", "look", "take", "forget", "adapter", "lend", "heater_pin", "bridge_update"):
             return {"ok": False, "text": "Not a button this app has."}
-        if what != "look":
+        if what != "look" and not (what == "off" and not away and own):
             wrong = houses.check_pin(order.get("pin"))
             if wrong:
                 return {"ok": False, "text": wrong, "pin": True}
@@ -117,12 +135,12 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
                                            **({"busy": busy} if busy else {})})
                 if url.path == "/api/status":
                     house = parse_qs(url.query).get("house", [""])[0]
-                    me = mine(away)
+                    me = mine(away, own_name(self.headers.get("Host") or ""))
                     st = me if not house or house == houses.here else houses.status(house)
                     if st is None:
                         st = {"app": APP_ID, "house": house, "house_name": houses.name(house), "here": False, "live": False, "heard": None, "heater": None}
                     elif st is not me:
-                        st["away"] = True
+                        st["away"] = st["off_needs_pin"] = True
                     return self.send(200, {**st, "houses": houses.list(me["heater"]["has_heater"]), "hub": houses.hub})
                 if url.path == "/api/check" and self.client_address[0] in ("127.0.0.1", "::1"):
                     return self.send(200, {**mine(False), "frame": heater.frame.hex(" "), "bluetooth_up": heater.bt.up})
@@ -146,7 +164,7 @@ def make_server(port: int, heater, houses, loop, host: str = "0.0.0.0") -> Threa
                 return self.send(400, {"ok": False, "text": "That wasn't understood."})
             if urlsplit(self.path).path != "/api/do":
                 return self.send(404, {"ok": False, "text": "Not found"})
-            self.send(200, do(order, from_away(self.client_address[0], self.headers)))
+            self.send(200, do(order, from_away(self.client_address[0], self.headers), own_name(self.headers.get("Host") or "")))
 
     class Server(ThreadingHTTPServer):
         daemon_threads = True

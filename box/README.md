@@ -4,8 +4,8 @@ Looks after a Bluetooth diesel heater (the common "AirHeaterBLE" board in many V
 
 ## Install
 
-    tar xzf diesel-heater-1.1.0.tar.gz
-    sudo bash diesel-heater-1.1.0/install.sh
+    tar xzf diesel-heater-1.2.0.tar.gz
+    sudo bash diesel-heater-1.2.0/install.sh
 
 Ubuntu 22.04 or newer. It uses Ubuntu's own Bluetooth and Python packages, so on a normal desktop install nothing is downloaded. The page is on port 8440 (`/etc/default/diesel-heater`).
 
@@ -58,7 +58,9 @@ It can only build four commands: read status, set mode, on/off, and set level or
 
 ## Buttons, and other houses
 
-Looking needs nothing. Every button needs the PIN of the App Hub on the box where the heater is, and without a hub the buttons stay off. A start asks for the PIN every time, and asks about the exhaust and the alarm.
+Looking needs nothing. Switching the heater off needs no PIN either on the network of the house where the heater is, and it works when the hub is down or locked after wrong PINs. From another house, over Tailscale, or under a web address that isn't a home name, Off needs the PIN. Anyone on the home Wi-Fi can switch the heat off, so keep that in mind where it keeps pipes from freezing.
+
+Every other button needs the PIN of the App Hub on the box where the heater is, and without a hub those stay off. A start asks for the PIN every time, and asks about the exhaust and the alarm.
 
 The hub starts no update of this app while the heater runs or cools down (hub 0.3.0 and newer). If a new version doesn't work out and the hub goes back to the old one, a running time limit, the chosen heater and the bridge's key stay as they are.
 

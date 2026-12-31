@@ -1,6 +1,6 @@
 # Rebuild prompt: Heater Control (diesel heater: phone page, box version and Wi-Fi bridge)
 
-Version this rebuilds: the phone page and box version 1.1.0 with bridge program 1.0.0, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
+Version this rebuilds: the phone page and box version 1.2.0 with bridge program 1.0.0, main of github.com/jszczerb/vevor-heater-control (Dec 31, 2026).
 Last updated: December 31, 2026.
 
 Paste everything below this line into a new Claude session to rebuild the app from scratch.
@@ -97,7 +97,7 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 
 - Works with the App Hub on the same box (http://127.0.0.1:8400): `/api/houses` lists the houses and where each box is now, `/api/pin` (POST with header `X-App-Hub: 1`) checks the hub's PIN. The hub's card is /etc/app-hub/apps.d/diesel-heater.json.
 - For hub 0.3.0: `/health` has a `busy` sentence while the heater runs, cools down or gets an order, or a time limit is on and it doesn't answer, so the hub starts no update then. A heater that's been silent for 15 minutes (15 minutes past its time limit, if it has one) no longer holds updates up. The card's `live` list names run.json, last-start.json, settings.json and bridge.json. Going back to an old version leaves those alone: a time limit is no use if the box forgot which heater it's for, and the bridge's key has to match the board.
-- Looking needs nothing. Every button needs the PIN of the hub in the house where the heater is; without a hub the buttons are off. A start asks for the PIN every time, plus "exhaust clear and CO alarm working".
+- Looking needs nothing. Every button needs the PIN of the hub in the house where the heater is, and without a hub it's off, with one exception: Off on the heater's own home network needs no PIN and no hub (the owner's choice, Dec 31, 2026), so a lockout can never keep the heater burning. Off that comes over Tailscale, through a proxy, passed on by another house's box, or with a Host header that isn't an address or a home name (a website can point its own name at a home box) still needs the PIN. The box remembers its own house id on disk, so Off finds its way with the hub gone. With no reading yet, the big button is Off. A start asks for the PIN every time, plus "exhaust clear and CO alarm working".
 - A house picker shows the other houses. The box that was opened asks the same app in the other house and passes buttons on; the box where the heater is checks everything itself.
 - Away means another house, Tailscale (100.64.0.0/10 and its IPv6 range), a public address or a forwarded request. A start from away also needs: a reading from that moment, no fault, battery 12.2 V or more, carbon monoxide under 30 ppm, and a time limit.
 - POSTs need the header `X-Diesel-Heater: 1` and a JSON body, so another website can't press buttons.
@@ -110,7 +110,7 @@ A program for a small Ubuntu computer that stays near the heater, so phones and 
 
 ## Tests
 
-`bash box/tests/run.sh` runs the parts and then the whole program against a pretend BlueZ on a private D-Bus, with pretend adapters, heater and hub. Cover: the plugged-in adapter wins, hci numbers swapped, adapter pulled out, off pressed while disconnected, time limit over a restart, wrong PIN, start from away refused for each reason, unknown heater families never written to.
+`bash box/tests/run.sh` runs the parts and then the whole program against a pretend BlueZ on a private D-Bus, with pretend adapters, heater and hub. Cover: the plugged-in adapter wins, hci numbers swapped, adapter pulled out, off pressed while disconnected, time limit over a restart, wrong PIN, start from away refused for each reason, unknown heater families never written to, Off at home with the hub down and during a PIN lockout, Off from away still asking, busy.
 
 # Part 3: the Bluetooth to Wi-Fi bridge (bridge/ and box/dieselheater/bridge*.py)
 
@@ -157,7 +157,7 @@ For a heater that's too far from the box. Board: Seeed Studio XIAO ESP32S3 with 
 ## Current status and known gaps (Dec 31, 2026)
 
 - Phone page: live since Dec 14, 2026. First tried on the real heater Dec 31, 2026: connected the first time, encrypted AA66 format, the default PIN, highest level 10. It started from the page and lit on a weak battery (10.0 V while lighting, 11.1 V once running). The low-battery warning, Bluetooth name and logged replies were added afterwards and tried only with a pretend heater.
-- Box version 1.0.0 ran on a real box on Dec 31, 2026, but took the built-in Bluetooth for a plugged-in one, and hadn't found the heater. 1.1.0 fixes the choice and adds the bridge. Still to try with a box: the real heater, and reading the live signal.
+- Box version 1.0.0 ran on a real box on Dec 31, 2026, but took the built-in Bluetooth for a plugged-in one, and hadn't found the heater. 1.1.0 fixes the choice and adds the bridge. 1.2.0 adds Off without the PIN at home, and tells the hub when not to update. Both tested only with pretend equipment. Still to try with a box: the real heater, and reading the live signal.
 - Bridge program 1.0.0: compiled for the real board and tested only in the emulator with a pretend heater. Still to try: real Bluetooth, real Wi-Fi, both at once on one antenna, and loading over real USB.
 - The heater's Bluetooth name isn't known yet.
 - Hcalory-format heaters are detected but not supported.

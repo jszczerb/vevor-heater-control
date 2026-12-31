@@ -37,7 +37,7 @@ class Hub:
 
     def __init__(self, port, me, rows):
         outer = self
-        self.rows, self.me, self.tries = rows, me, 0
+        self.rows, self.me, self.tries, self.locked = rows, me, 0, False
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -56,6 +56,8 @@ class Hub:
             def do_POST(self):
                 q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 outer.tries += 1
+                if outer.locked:
+                    return self.out({"ok": False, "text": "Too many wrong tries. Wait 5 minutes."})
                 good = self.headers.get("X-App-Hub") == "1" and q.get("pin") == PIN
                 self.out({"ok": True} if good else {"ok": False, "text": "That PIN isn't right."})
         self.server = ThreadingHTTPServer(("127.0.0.1", port), H)
@@ -299,6 +301,47 @@ class Driving(Case):
         self.assertTrue(w.do("off", headers=far)["ok"])
         self.assertIsNone(w.h()["run"])
 
+    def test_off_at_home_needs_no_pin_and_no_hub(self):
+        w = self.world().set_up()
+        off = lambda **k: fetch(f"http://127.0.0.1:{w.port}/api/do", {"do": "off", **k.pop("more", {})}, k)
+
+        def start():
+            w.fake(do="heater", step=0)                                    # skips the cooling down
+            w.until(lambda: w.h()["reading"]["step"] == 0)
+            self.assertTrue(w.do("on", checked=True)["ok"])
+            self.assertEqual(w.fake()["on"], 1)
+        start()
+        self.assertFalse(w.get()["off_needs_pin"])
+        self.assertTrue(off()["ok"])                                       # no PIN at all
+        self.assertEqual(w.fake()["on"], 0)
+        start()
+        tries, w.hub.locked = w.hub.tries, True                            # locked out after wrong tries
+        self.assertIn("Too many", w.do("target", kind="level", value=3)["text"])
+        away = [{"X-Forwarded-For": "100.99.1.2"}, {"Tailscale-User-Login": "x"}, {"Host": "evil.example.com"}]
+        for h in away:                                                     # from away, and from a website's own name
+            self.assertTrue(w.get(**h)["off_needs_pin"], h)
+            self.assertTrue(off(**h)["pin"], h)
+        self.assertTrue(off(more={"from_house": "Lake"})["pin"], "passed on by another house's box")
+        self.assertEqual(w.fake()["on"], 1)
+        self.assertTrue(off(more={"pin": "0000"})["ok"])
+        w.hub.locked = False
+        for h in away:
+            start()
+            self.assertTrue(w.do("off", headers=h)["ok"], h)               # and with the PIN it works from there
+        start()
+        w.hub.server.shutdown(), w.hub.server.server_close()               # no hub, and the app has started again since
+        w.app.kill(), w.app.wait()
+        env = {**w.env, "STATE_DIRECTORY": str(w.state), "HEATER_PORT": str(w.port), "HEATER_HUB": f"http://127.0.0.1:{w.port + 2}"}
+        w.app = subprocess.Popen([sys.executable, str(HERE.parent / "run.py"), "run"], env=env, stderr=open(w.dir / "app.log", "a"))
+        w.until(lambda: w.h()["fresh"], 60)
+        self.assertFalse(w.get()["hub"])
+        for what in ("on", "limit", "target"):
+            self.assertIn("isn't answering", w.do(what, checked=True, minutes=30, value=3, kind="level")["text"])
+        self.assertIn("isn't answering", w.do("off", headers=away[0])["text"])
+        self.assertEqual(w.fake()["on"], 1)
+        self.assertTrue(off(more={"house": A})["ok"], "the box still knows its own house")
+        self.assertEqual(w.fake()["on"], 0)
+
     def test_busy_for_the_hub(self):
         """The App Hub leaves the app alone while it says why it's a bad moment."""
         w = self.world()
@@ -416,6 +459,8 @@ class TwoHouses(Case):
         self.assertTrue(w.do("on", far, house=A, checked=True, minutes=60)["ok"])
         self.assertEqual(w.h()["last_start"]["from"], "Lake")
         w.fake(do="unreachable", yes=True)
+        self.assertTrue(w.get(far, f"/api/status?house={A}")["off_needs_pin"])
+        self.assertTrue(w.do("off", far, house=A, pin="")["pin"], "Off from another house keeps the PIN")
         self.assertFalse(w.do("off", far, house=A)["ok"])
         w.fake(do="unreachable", yes=False)
         w.until(lambda: w.fake()["on"] == 0, 60)

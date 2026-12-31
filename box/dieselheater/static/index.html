@@ -138,7 +138,7 @@ function draw() {
     if (h.bluetooth.problem && (h.has_heater || !d.houses.some(x => x.heater))) bar("bad", h.bluetooth.problem + (h.bluetooth.choices.length ? " Plug it back in, or pick another one under Bluetooth." : ""));
     else if (h.note) bar("warn", h.note);
     if (h.lent_for) bar("", "The box let go of the heater so a phone can connect. It takes over again in " + Math.ceil(h.lent_for / 60) + " min. ", el("button", {on: () => act("Take the heater back", {do: "lend", yes: false}), disabled: !d.hub || !live}, "Take it back now"));
-    if (live && !d.hub && d.here) bar("warn", "The App Hub on this box isn't answering, so you can look but the buttons are off.");
+    if (live && !d.hub && d.here) bar("warn", "The App Hub on this box isn't answering. " + (d.off_needs_pin ? "You can look, but the buttons are off." : "You can look and switch the heater off. The other buttons wait for the hub."));
   }
   if (JSON.stringify(b.map(x => x.outerHTML)) !== $("bars").dataset.was) { $("bars").replaceChildren(...b); $("bars").dataset.was = JSON.stringify(b.map(x => x.outerHTML)); }
 
@@ -152,9 +152,9 @@ function draw() {
     $("room").textContent = s ? temp(s.room_c) : "--"; $("room").style.opacity = h.fresh && live ? 1 : .45;
     $("state").textContent = !s ? "Waiting for the heater" : s.on || s.step === 4 ? s.step_text : "Off";
     $("age").textContent = h.at ? (h.fresh && live ? "Read just now" : "Last read " + ago(h.at)) : "";
-    const on = !!(s && s.on), p = $("power");
+    const on = !s || s.on, p = $("power");             // with nothing heard yet, Off is the button that must be there
     p.className = "power" + (on ? " on" : ""); p.textContent = on ? "Switch off" : "Switch on";
-    p.disabled = on ? !(live && d.hub && !busy) : !ok || (s && s.step === 4);
+    p.disabled = on ? !(live && (d.hub || !d.off_needs_pin) && !busy) : !ok || (s && s.step === 4);
     p.onclick = () => on ? stopSheet() : startSheet();
     const mode = wantMode || (s && s.mode === 2 ? 2 : 1), level = mode === 1, top = s ? s.max_level : 10;
     const has = s ? (level ? s.level : s.target_c) : null, start = level ? 5 : 20, v = wanted ?? has ?? start;
@@ -228,17 +228,19 @@ function drawSettings(h, live) {
 
 // --- sheets ---------------------------------------------------------------------------------------
 const sheet = $("sheet");
-function open(title, kids, button, order, done) {
+function open(title, kids, button, order, done, free) {
   const pin = el("input", {type: "password", inputMode: "numeric", autocomplete: "off", maxLength: 12, id: "pin"}), say = el("p", {class: "say badt", role: "alert"});
   const go = el("button", {class: "go", type: "submit"}, button);
-  const form = el("form", {}, el("h3", {}, title), ...kids, el("label", {htmlFor: "pin"}, "App Hub PIN" + (d.house_name ? " of " + d.house_name : "")), pin, say, el("div", {class: "acts"}, go, el("button", {type: "button", on: () => sheet.close()}, "Cancel")));
+  const label = el("label", {htmlFor: "pin"}, "App Hub PIN" + (d.house_name ? " of " + d.house_name : ""));
+  const ask = yes => { label.hidden = pin.hidden = !yes; }; ask(!free);
+  const form = el("form", {}, el("h3", {}, title), ...kids, label, pin, say, el("div", {class: "acts"}, go, el("button", {type: "button", on: () => sheet.close()}, "Cancel")));
   form.onsubmit = async e => {
     e.preventDefault();
     const o = order(); if (typeof o === "string") { say.textContent = o; return; }
-    if (!pin.value) { say.textContent = "Type the PIN first."; pin.focus(); return; }
+    if (!pin.hidden && !pin.value) { say.textContent = "Type the PIN first."; pin.focus(); return; }
     go.disabled = busy = true; say.className = "say muted"; say.textContent = "Sending…";
-    const r = await post({...o, pin: pin.value}); pin.value = ""; busy = false; go.disabled = false;
-    if (r.ok) { sheet.close(); if (done) done(); } else { say.className = "say badt"; say.textContent = r.text || "That didn't work."; if (r.pin) pin.focus(); }
+    const r = await post(pin.hidden ? o : {...o, pin: pin.value}); pin.value = ""; busy = false; go.disabled = false;
+    if (r.ok) { sheet.close(); if (done) done(); } else { say.className = "say badt"; say.textContent = r.text || "That didn't work."; if (r.pin) { ask(true); pin.focus(); } }
     load();
   };
   sheet.replaceChildren(form); sheet.showModal();
@@ -269,7 +271,7 @@ function startSheet() {
       : viaBridge(d.heater) ? "With a time, the box switches it off, and the bridge does if the box is gone. If both lose power, the heater keeps running until you stop it." : "With a time, the box switches it off. If the box loses power or Bluetooth, the heater keeps running until you stop it.")],
     "Start the heater", () => tick.checked ? {do: "on", minutes: m, checked: true} : "Tick the box about the exhaust and the alarm first.");
 }
-function stopSheet() { open("Switch off the diesel heater in " + place() + "?", [el("p", {class: "muted"}, "It cools itself down for a few minutes. Leave its power connected until the fan stops.")], "Switch off", () => ({do: "off"})); }
+function stopSheet() { open("Switch off the diesel heater in " + place() + "?", [el("p", {class: "muted"}, "It cools itself down for a few minutes. Leave its power connected until the fan stops.")], "Switch off", () => ({do: "off"}), null, !d.off_needs_pin); }
 function limitSheet() {
   const h = d.heater, none = !d.away && !(h.last_start && h.last_start.away); let m = 60;
   open("Switch off by itself", [el("div", {}, "From now, run for"), times(m, x => m = x, none)], "Set the time", () => ({do: "limit", minutes: m}));

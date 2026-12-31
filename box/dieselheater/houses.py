@@ -39,7 +39,7 @@ def ask(url: str, body: dict | None = None, timeout: float = 6, headers: dict | 
 class Houses:
     def __init__(self):
         self.rows: list[dict] = []
-        self.here, self.hub_at = "", 0.0
+        self.here, self.hub_at = str(store.read("here.json", {}).get("house", "")), 0.0      # known without the hub, so Off finds its way
         self.kept: dict = {k: v for k, v in store.read("houses.json", {}).items() if HOUSE_ID.fullmatch(k) and isinstance(v, dict)}
         self.live: dict[str, float] = {}
         self.locks: dict[str, threading.Lock] = {}
@@ -52,7 +52,10 @@ class Houses:
     def look(self) -> None:
         got = ask(f"{HUB}/api/houses", timeout=3)
         rows = [h for h in got.get("houses", []) if isinstance(h, dict) and HOUSE_ID.fullmatch(str(h.get("id", "")))]
-        self.rows, self.here, self.hub_at = rows, str(got.get("here", "")), time.monotonic()
+        here, was = str(got.get("here", "")), self.here
+        self.rows, self.here, self.hub_at = rows, here, time.monotonic()
+        if here != was:
+            store.write("here.json", {"house": here})
 
     def run(self) -> None:
         while True:

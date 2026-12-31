@@ -1,6 +1,7 @@
 """The heater's language, choosing an adapter, and the odd bits that don't need the whole program."""
 
 import json
+import socket
 import struct
 import sys
 import time
@@ -11,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from dieselheater import bluez, protocol as p  # noqa: E402
 from dieselheater.heater import Heater  # noqa: E402
-from dieselheater.web import from_away  # noqa: E402
+from dieselheater.web import from_away, own_name  # noqa: E402
 
 DONGLE = {"address": "D1", "usb": "2357:0604", "external": True, "product": "TP-Link UB500", "hci": "hci1", "path": "/1"}
 CARD = {"address": "C1", "usb": "0bda:c821", "external": False, "product": "Realtek Bluetooth Radio", "hci": "hci0", "path": "/0"}
@@ -106,6 +107,12 @@ class Away(unittest.TestCase):
                          ("100.101.2.3", True), ("fd7a:115c:a1e0::5", True), ("8.8.8.8", True), ("nonsense", True)):
             self.assertEqual(from_away(ip, {}), away, ip)
         self.assertTrue(from_away("127.0.0.1", {"Tailscale-User-Login": "x"}))
+
+    def test_names_that_only_mean_something_at_home(self):
+        me = socket.gethostname().split(".")[0]
+        for host, own in (("192.168.1.5:8440", True), ("192.168.1.5", True), ("[fe80::1]:8440", True), ("box:8440", True), ("box.local:8440", True), ("Box.LAN", True),
+                          (f"{me}.attlocal.net:8440", True), ("evil.example.com:8440", False), ("local.evil.com", False), ("box.local.evil.com:8440", False), ("", False), (".", False)):
+            self.assertEqual(own_name(host), own, host)
 
 
 class Busy(unittest.TestCase):
